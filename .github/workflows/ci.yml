@@ -1,0 +1,145 @@
+# CI des pull requests (git flow, ADR-0004 de zoltar-infra).
+#   - toute PR vers develop ou main : lint, tests, smoke test de l'image (sans push)
+#   - PR vers main : seules develop et hotfix/* sont admises, et main doit être
+#     ancêtre de la branche (back-merge fait / branche à jour) pour que l'arbre
+#     fusionné soit celui qui a été construit
+#       * develop -> main : l'image tree-<hash> doit déjà exister (construite sur develop)
+#       * hotfix/* -> main : l'image tree-<hash> est construite et poussée ici
+name: ci
+
+on:
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/lordkode/zoltar
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "::error::Fichiers non formatés : $unformatted"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+      - name: go test
+        run: go test -race -count=1 ./...
+
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Smoke test de l'image (Postgres jetable, aucun push)
+        run: scripts/smoke.sh
+
+  promotion:
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write   # hotfix : push de l'image
+    env:
+      HEAD_REF: ${{ github.head_ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Branche source autorisée vers main
+        run: |
+          case "$HEAD_REF" in
+            develop|hotfix/*) echo "Source $HEAD_REF autorisée." ;;
+            *) echo "::error::Seules develop et hotfix/* peuvent viser main (reçu : $HEAD_REF)."; exit 1 ;;
+          esac
+
+      - name: main est ancêtre de la branche
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor origin/main "$HEAD_SHA"; then
+            echo "::error::main n'est pas ancêtre de $HEAD_REF : fais le back-merge main -> develop (ou mets la branche hotfix à jour). Sinon l'arbre fusionné n'aura jamais été construit."
+            exit 1
+          fi
+
+      - name: Hash d'arbre
+        id: tree
+        run: echo "tree=$(git rev-parse "$HEAD_SHA^{tree}")" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image déjà construite ?
+        id: exists
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:tree-$TREE" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Release develop -> main : l'image doit exister"
+        if: github.head_ref == 'develop' && steps.exists.outputs.exists != 'true'
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          echo "::error::$IMAGE:tree-$TREE introuvable. Le build de develop est-il terminé ? On ne reconstruit jamais pour la prod."
+          exit 1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: startsWith(github.head_ref, 'hotfix/') && steps.exists.outputs.exists != 'true'
+
+      - name: "Hotfix : build et push de tree-<hash>"
+        if: startsWith(github.head_ref, 'hotfix/') && steps.exists.outputs.exists != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE }}:tree-${{ steps.tree.outputs.tree }}
+          labels: org.opencontainers.image.source=https://github.com/Lordkode/zoltar
+          build-args: |
+            TREE=${{ steps.tree.outputs.tree }}
+            COMMIT=${{ github.event.pull_request.head.sha }}
+
+      - name: Digest
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          digest="$(docker buildx imagetools inspect "$IMAGE:tree-$TREE" --format '{{json .Manifest}}' | jq -r .digest)"
+          {
+            echo "### Image de la PR ($HEAD_REF)"
+            echo "\`$IMAGE:tree-$TREE\`"
+            echo
+            echo "Pour un hotfix, à valider d'abord en staging :"
+            echo '```'
+            echo "ZOLTAR_DIGEST=$digest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

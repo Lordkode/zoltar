@@ -1,0 +1,77 @@
+# Release : tag vX.Y.Z posé À LA MAIN sur main (c'est l'approbation manuelle :
+# sur un repo privé en offre gratuite, les environnements avec approbateurs ne
+# sont pas disponibles). Ajoute le tag de version au MÊME digest, sans rebuild.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/lordkode/zoltar
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Format du tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $TAG invalide : attendu vX.Y.Z."
+            exit 1
+          fi
+
+      - name: Le tag est sur main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG ne pointe pas sur un commit de main."
+            exit 1
+          fi
+
+      - name: Hash d'arbre
+        id: tree
+        run: echo "tree=$(git rev-parse "$GITHUB_SHA^{tree}")" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag de version sur le même digest
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          if ! digest="$(docker buildx imagetools inspect "$IMAGE:tree-$TREE" --format '{{json .Manifest}}' | jq -re .digest)"; then
+            echo "::error::$IMAGE:tree-$TREE introuvable : rien à promouvoir, et on ne reconstruit jamais."
+            exit 1
+          fi
+          # skopeo lit l'authentification écrite par docker/login-action.
+          skopeo copy --preserve-digests "docker://$IMAGE@$digest" "docker://$IMAGE:$TAG"
+          tagged="$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)"
+          if [ "$tagged" != "$digest" ]; then
+            echo "::error::$IMAGE:$TAG pointe sur $tagged au lieu de $digest."
+            exit 1
+          fi
+          {
+            echo "### Release $TAG"
+            echo "\`$IMAGE:$TAG\` = \`$IMAGE:tree-$TREE\`"
+            echo
+            echo "Dans \`zoltar-infra/stacks/zoltar/envs/prod/config.env\` (même digest que le staging validé) :"
+            echo '```'
+            echo "ZOLTAR_DIGEST=$digest"
+            echo '```'
+            echo "Puis : \`ansible-playbook deploy.yml -e zoltar_env=prod -K\`"
+          } >> "$GITHUB_STEP_SUMMARY"

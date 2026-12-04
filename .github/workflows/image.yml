@@ -1,0 +1,92 @@
+# Image par hash d'arbre (build once / promote, ADR-0004 de zoltar-infra).
+#   - push sur develop : construit et pousse ghcr.io/lordkode/zoltar:tree-<hash>
+#     si elle n'existe pas encore -> digest pour envs/staging/config.env
+#   - push sur main : retrouve l'image construite sur develop (ou sur la PR de
+#     hotfix). Si elle est absente : ÉCHEC, jamais de rebuild.
+# Le déploiement reste fait depuis le poste de contrôle (zoltar-infra, deploy.yml).
+name: image
+
+on:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/lordkode/zoltar
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Hash d'arbre
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image déjà construite ?
+        id: exists
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:tree-$TREE" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "main : jamais de rebuild"
+        if: github.ref == 'refs/heads/main' && steps.exists.outputs.exists != 'true'
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          echo "::error::$IMAGE:tree-$TREE introuvable : cet arbre n'a pas été construit sur develop ni sur une PR de hotfix. On ne reconstruit pas pour la prod."
+          exit 1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: github.ref == 'refs/heads/develop' && steps.exists.outputs.exists != 'true'
+
+      - name: "develop : build et push de tree-<hash>"
+        if: github.ref == 'refs/heads/develop' && steps.exists.outputs.exists != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE }}:tree-${{ steps.tree.outputs.tree }}
+          labels: org.opencontainers.image.source=https://github.com/Lordkode/zoltar
+          build-args: |
+            TREE=${{ steps.tree.outputs.tree }}
+            COMMIT=${{ github.sha }}
+
+      - name: Digest à reporter dans zoltar-infra
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+          TARGET: ${{ github.ref == 'refs/heads/main' && 'prod' || 'staging' }}
+        run: |
+          digest="$(docker buildx imagetools inspect "$IMAGE:tree-$TREE" --format '{{json .Manifest}}' | jq -r .digest)"
+          {
+            echo "### Image \`$IMAGE:tree-$TREE\`"
+            echo
+            echo "Dans \`zoltar-infra/stacks/zoltar/envs/$TARGET/config.env\` :"
+            echo '```'
+            echo "ZOLTAR_DIGEST=$digest"
+            echo '```'
+            echo "Puis : \`ansible-playbook deploy.yml -e zoltar_env=$TARGET -K\`"
+          } >> "$GITHUB_STEP_SUMMARY"
