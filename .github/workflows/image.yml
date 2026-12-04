@@ -3,12 +3,15 @@
 #     si elle n'existe pas encore -> digest pour envs/staging/config.env
 #   - push sur main : retrouve l'image construite sur develop (ou sur la PR de
 #     hotfix). Si elle est absente : ÉCHEC, jamais de rebuild.
+#   - lancement manuel (Run workflow), sur develop ou main uniquement : même
+#     logique, utile pour relancer après une panne de la CI.
 # Le déploiement reste fait depuis le poste de contrôle (zoltar-infra, deploy.yml).
 name: image
 
 on:
   push:
     branches: [develop, main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,6 +26,7 @@ env:
 
 jobs:
   image:
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
