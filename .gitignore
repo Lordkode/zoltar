@@ -1,0 +1,16 @@
+# Binaires et artefacts
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Secrets locaux : jamais commités
+.env
+*.env
+!*.env.example
+
+# Éditeurs
+.idea/
+.vscode/
+*.swp
