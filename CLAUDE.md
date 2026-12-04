@@ -21,6 +21,8 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
   `/healthz` sans dépendance à la base, HEALTHCHECK dans l'image, arrêt propre sur SIGTERM.
 - Image identifiée par `git rev-parse HEAD^{tree}` (tag `tree-<hash>`) ; **jamais de rebuild pour la prod**.
 - Git flow : feature/* → develop ; develop → main par PR de release ; hotfix/* depuis main puis back-merge.
+- `develop` et `main` protégées (ADR-0004) : PR obligatoire, statut `continuous-integration/jenkins/pr-head` exigé,
+  ni force-push ni suppression, admins compris.
 - Images de base et outils de CI épinglés (digest ou version exacte).
 - Logique de CI dans `scripts/ci.sh`, pas dans le `Jenkinsfile` ; aucun secret interpolé par Groovy
   (`withCredentials` + variables shell entre apostrophes).
