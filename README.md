@@ -1,0 +1,38 @@
+# zoltar
+
+Code applicatif de **Zoltar** (Personal Control Plane). L'infrastructure qui l'héberge vit dans le repo `zoltar-infra`.
+
+Pour l'instant, une api minimale en Go : `zoltar-api`, qui sert de squelette pour valider toute la chaîne jusqu'à la prod.
+
+| Route | Rôle |
+|---|---|
+| `GET /healthz` | le processus répond (HEALTHCHECK Docker), sans toucher la base |
+| `GET /readyz` | Postgres est joignable (200, sinon 503) |
+| `GET /version` | environnement, hash d'arbre Git et commit de l'image |
+
+## Développement
+Prérequis : Go (la version de `go.mod` est téléchargée automatiquement) et Docker.
+```bash
+export PATH=/usr/local/go/bin:$PATH   # si `go` est introuvable (à mettre dans ~/.zshrc)
+make check                            # gofmt, vet, golangci-lint, tests, actionlint, smoke test
+```
+`make smoke` construit l'image, la lance avec un Postgres jetable, vérifie les routes, l'arrêt propre et le comportement base coupée, puis supprime tout.
+
+## Git flow
+- `feature/*` → PR vers `develop` : CI (lint, tests, smoke test de l'image), **aucun déploiement**.
+- `develop` = **staging** : à chaque push, l'image `ghcr.io/lordkode/zoltar:tree-<hash>` est construite (si elle n'existe pas). Le résumé du workflow donne le `ZOLTAR_DIGEST` à reporter dans `zoltar-infra`.
+- `main` = **prod** : PR de release `develop → main`. La CI vérifie que `main` est ancêtre de `develop` et que l'image existe. **Jamais de rebuild.**
+- **Release** : après le merge, pose le tag **à la main** :
+  ```bash
+  git switch main && git pull
+  git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
+  ```
+  `release.yml` ajoute `v0.1.0` au même digest et rappelle la ligne à reporter dans `envs/prod/config.env`.
+- `hotfix/*` : depuis `main`, PR vers `main` (l'image est construite sur la PR, à valider en staging), puis **back-merge obligatoire** `main → develop`.
+- Les fonctionnalités incomplètes mergées dans `develop` restent derrière un feature flag désactivé.
+
+## Déploiement
+Se fait depuis le poste de contrôle, dans `zoltar-infra` : recopier le digest dans `stacks/zoltar/envs/<env>/config.env`, committer, puis `ansible-playbook deploy.yml -e zoltar_env=<env> -K`.
+
+## Décisions
+Voir `docs/adr/`, et les ADR 0004 et 0005 de `zoltar-infra`.
