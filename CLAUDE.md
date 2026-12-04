@@ -12,6 +12,9 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `Jenkinsfile` : pipeline (Jenkins de zoltar-infra, ADR-0002) ; aiguille vers `scripts/ci.sh`
 - `scripts/ci.sh` : étapes de CI (go, lint, promotion, image, require, release), rejouables en local
 - `scripts/smoke.sh` : smoke test de l'image (local et CI)
+- `_bmad/`, `.claude/skills/bmad-*` : méthode BMAD v6.12.4 (ADR-0003), générés par l'installeur,
+  personnalisation dans `_bmad/custom/` uniquement
+- `docs/bmad/` : livrables BMAD (brief, PRD, architecture, stories) ; les ADR font référence
 
 ## Règles non négociables
 - Contrat avec zoltar-infra (ADR-0001) : variables requises sans valeur de repli,
