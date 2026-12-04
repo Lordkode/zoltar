@@ -9,24 +9,25 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`)
 - `internal/buildinfo/` : hash d'arbre et commit, injectés par `-ldflags`
 - `Dockerfile` : distroless static, non root, bases épinglées par digest
-- `.github/workflows/` : `ci.yml` (PR), `image.yml` (push develop/main), `release.yml` (tag vX.Y.Z)
-- `scripts/smoke.sh` : smoke test local de l'image
+- `Jenkinsfile` : pipeline (Jenkins de zoltar-infra, ADR-0002) ; aiguille vers `scripts/ci.sh`
+- `scripts/ci.sh` : étapes de CI (go, lint, promotion, image, require, release), rejouables en local
+- `scripts/smoke.sh` : smoke test de l'image (local et CI)
 
 ## Règles non négociables
 - Contrat avec zoltar-infra (ADR-0001) : variables requises sans valeur de repli,
   `/healthz` sans dépendance à la base, HEALTHCHECK dans l'image, arrêt propre sur SIGTERM.
 - Image identifiée par `git rev-parse HEAD^{tree}` (tag `tree-<hash>`) ; **jamais de rebuild pour la prod**.
 - Git flow : feature/* → develop ; develop → main par PR de release ; hotfix/* depuis main puis back-merge.
-- Actions GitHub épinglées par SHA, images de base par digest. Valeurs du contexte GitHub
-  passées par `env:`, jamais interpolées directement dans `run:`.
-- Noms d'étapes YAML contenant « : » entre guillemets (typographie française).
+- Images de base et outils de CI épinglés (digest ou version exacte).
+- Logique de CI dans `scripts/ci.sh`, pas dans le `Jenkinsfile` ; aucun secret interpolé par Groovy
+  (`withCredentials` + variables shell entre apostrophes).
 - Dépendances minimales : bibliothèque standard d'abord.
 - Docs, ADR, commentaires et commits en français ; Conventional Commits, un commit par étape logique.
 
 ## Validation (obligatoire avant chaque commit)
 ```bash
 export PATH=/usr/local/go/bin:$PATH
-make check     # gofmt, vet, golangci-lint (Docker), tests -race, actionlint (Docker), smoke test
+make check     # gofmt, vet, golangci-lint (Docker), tests -race, shellcheck (Docker), smoke test
 git status
 ```
 

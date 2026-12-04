@@ -14,20 +14,26 @@ Pour l'instant, une api minimale en Go : `zoltar-api`, qui sert de squelette pou
 Prérequis : Go (la version de `go.mod` est téléchargée automatiquement) et Docker.
 ```bash
 export PATH=/usr/local/go/bin:$PATH   # si `go` est introuvable (à mettre dans ~/.zshrc)
-make check                            # gofmt, vet, golangci-lint, tests, actionlint, smoke test
+make check                            # gofmt, vet, golangci-lint, tests, shellcheck, smoke test
 ```
 `make smoke` construit l'image, la lance avec un Postgres jetable, vérifie les routes, l'arrêt propre et le comportement base coupée, puis supprime tout.
 
+## CI
+Jenkins (`jenkins.int.zoltar.cloud`, dans le tailnet, déployé par `zoltar-infra`) scanne le repo toutes les 2 minutes et suit le `Jenkinsfile`. Il construit `develop`, `main`, les PR du repo (jamais des forks) et les tags `v*`, et publie ses statuts sur GitHub. Chaque étape est dans `scripts/ci.sh` et se rejoue en local, par exemple :
+```bash
+CI_CACHE=/tmp/zoltar-ci scripts/ci.sh go     # gofmt, vet, tests dans l'image golang du Dockerfile
+```
+
 ## Git flow
 - `feature/*` → PR vers `develop` : CI (lint, tests, smoke test de l'image), **aucun déploiement**.
-- `develop` = **staging** : à chaque push, l'image `ghcr.io/lordkode/zoltar:tree-<hash>` est construite (si elle n'existe pas). Le résumé du workflow donne le `ZOLTAR_DIGEST` à reporter dans `zoltar-infra`.
+- `develop` = **staging** : à chaque push, l'image `ghcr.io/lordkode/zoltar:tree-<hash>` est construite (si elle n'existe pas). La description du build Jenkins donne le `ZOLTAR_DIGEST` à reporter dans `zoltar-infra`.
 - `main` = **prod** : PR de release `develop → main`. La CI vérifie que `main` est ancêtre de `develop` et que l'image existe. **Jamais de rebuild.**
 - **Release** : après le merge, pose le tag **à la main** :
   ```bash
   git switch main && git pull
   git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
   ```
-  `release.yml` ajoute `v0.1.0` au même digest et rappelle la ligne à reporter dans `envs/prod/config.env`.
+  Jenkins ajoute `v0.1.0` au même digest et rappelle la ligne à reporter dans `envs/prod/config.env`.
 - `hotfix/*` : depuis `main`, PR vers `main` (l'image est construite sur la PR, à valider en staging), puis **back-merge obligatoire** `main → develop`.
 - Les fonctionnalités incomplètes mergées dans `develop` restent derrière un feature flag désactivé.
 

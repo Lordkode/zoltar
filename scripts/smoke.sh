@@ -50,7 +50,7 @@ echo "ok  conteneur healthy"
 
 [[ "$(http /healthz)" == 200 ]] || fail "/healthz"
 [[ "$(http /readyz)" == 200 ]] || fail "/readyz base démarrée"
-body /version | grep -q "\"tree\":\"$TREE\"" || fail "/version sans le tree hash"
+grep -q "\"tree\":\"$TREE\"" <<<"$(body /version)" || fail "/version sans le tree hash"
 echo "ok  /healthz, /readyz, /version"
 
 docker stop "$ID-db" >/dev/null
