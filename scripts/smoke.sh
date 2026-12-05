@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Smoke test LOCAL de l'image : Postgres jetable + zoltar-api, sur un réseau Docker
 # dédié. Tout est supprimé à la sortie. Ne touche à aucun serveur.
-#   1. l'image construit et devient "healthy" (HEALTHCHECK distroless)
-#   2. /healthz 200, /readyz 200, /version expose le tree hash
-#   3. Postgres arrêté : /readyz 503 mais /healthz toujours 200
-#   4. docker stop : arrêt propre (code 0)
+#   1. l'image construit ; une sous-commande inconnue sort avec le code 2 (sans variable
+#      ni sortie standard) et --help affiche l'usage avec le code 0
+#   2. le conteneur devient "healthy" (HEALTHCHECK distroless)
+#   3. /healthz 200, /readyz 200, /version expose le tree hash
+#   4. Postgres arrêté : /readyz 503 mais /healthz toujours 200
+#   5. docker stop : arrêt propre (code 0)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,6 +35,22 @@ wait_health() {
 
 echo "== build (tree $TREE)"
 docker build --progress=quiet --build-arg TREE="$TREE" --build-arg COMMIT=smoke -t "$IMAGE" "$ROOT" >/dev/null
+
+# Aucune variable passée : le rejet doit avoir lieu avant la lecture de la configuration.
+code=0
+errfile="$(mktemp)"
+out="$(docker run --rm "$IMAGE" foo 2>"$errfile")" || code=$?
+err="$(cat "$errfile")"; rm -f "$errfile"
+[[ "$code" == 2 ]] || fail "argument inconnu : code $code, 2 attendu"
+[[ -z "$out" ]] || fail "argument inconnu : sortie standard non vide"
+grep -q 'usage : zoltar-api' <<<"$err" || fail "argument inconnu : usage absent de la sortie d'erreur"
+echo "ok  argument inconnu : code 2"
+
+code=0
+out="$(docker run --rm "$IMAGE" --help 2>/dev/null)" || code=$?
+[[ "$code" == 0 ]] || fail "--help : code $code, 0 attendu"
+grep -q '^usage : zoltar-api' <<<"$out" || fail "--help : usage absent de la sortie standard"
+echo "ok  --help : usage sur la sortie standard, code 0"
 
 echo "== démarrage"
 docker network create "$ID" >/dev/null
