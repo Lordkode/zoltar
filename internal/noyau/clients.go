@@ -53,8 +53,10 @@ type Clients interface {
 	List(ctx context.Context) ([]Client, error)
 }
 
-// Admin est ce que httpapi monte de l'administration des clients, derrière
-// la chaîne /api (schéma → session → anti-CSRF).
+// Admin est ce que httpapi monte de l'administration du noyau, derrière la
+// chaîne /api (schéma → session → anti-CSRF) : clients (story 1.5), briques
+// et flags (story 1.6). Toujours servie, brique éteinte ou non : l'écran qui
+// rallume ne doit jamais être verrouillé.
 type Admin interface {
 	// ListClients : GET /api/admin/clients.
 	ListClients(w http.ResponseWriter, r *http.Request)
@@ -64,6 +66,35 @@ type Admin interface {
 	RetireClient(w http.ResponseWriter, r *http.Request)
 	// ReactivateClient : POST /api/admin/clients/{id}/reactivate.
 	ReactivateClient(w http.ResponseWriter, r *http.Request)
+	// ListModules : GET /api/admin/modules.
+	ListModules(w http.ResponseWriter, r *http.Request)
+	// EnableModule : POST /api/admin/modules/{module}/enable.
+	EnableModule(w http.ResponseWriter, r *http.Request)
+	// DisableModule : POST /api/admin/modules/{module}/disable.
+	DisableModule(w http.ResponseWriter, r *http.Request)
+	// ListFlags : GET /api/admin/flags.
+	ListFlags(w http.ResponseWriter, r *http.Request)
+	// EnableFlag : POST /api/admin/flags/{name}/enable.
+	EnableFlag(w http.ResponseWriter, r *http.Request)
+	// DisableFlag : POST /api/admin/flags/{name}/disable.
+	DisableFlag(w http.ResponseWriter, r *http.Request)
+	// FrontFlags : GET /api/flags, l'état des flags pour la navigation du
+	// front (hors /api/admin, mais servi au même titre).
+	FrontFlags(w http.ResponseWriter, r *http.Request)
+}
+
+// AdminService implémente Admin en réunissant les clients et les
+// interrupteurs.
+type AdminService struct {
+	*ClientsService
+	*SwitchesService
+}
+
+var _ Admin = AdminService{}
+
+// NewAdmin réunit l'administration des clients et celle des interrupteurs.
+func NewAdmin(c *ClientsService, s *SwitchesService) AdminService {
+	return AdminService{ClientsService: c, SwitchesService: s}
 }
 
 // ClientsDB est l'accès à la base des clients : *pgxpool.Pool convient.
@@ -73,16 +104,14 @@ type ClientsDB interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// ClientsService implémente Clients et Admin sur noyau.clients.
+// ClientsService implémente Clients, et les handlers clients d'Admin, sur
+// noyau.clients.
 type ClientsService struct {
 	svc  *clients.Service
 	http *admin.Handler
 }
 
-var (
-	_ Clients = (*ClientsService)(nil)
-	_ Admin   = (*ClientsService)(nil)
-)
+var _ Clients = (*ClientsService)(nil)
 
 // NewClients construit les clients du noyau. now est l'horloge et newID le
 // générateur d'UUIDv7 (uuid.NewV7 en production) : tous deux injectés.
