@@ -40,7 +40,7 @@
 # - Prérequis zoltar-infra avant déploiement : 1.2, 1.4, 2.1, 2.5 et la tranche fine en prod
 #   (voir « Prérequis zoltar-infra » dans epics.md).
 generated: 12-05-2026 03:50
-last_updated: 12-05-2026 15:36
+last_updated: 12-05-2026 16:33
 project: zoltar
 project_key: NOKEY
 tracking_system: file-system
@@ -52,8 +52,8 @@ development_status:
   1-3-modules-et-api-fermée-par-défaut: done
   1-4-se-connecter-avec-google: done
   1-5-déclarer-et-retirer-des-clients: done
-  1-6-interrupteur-de-module-et-flags-de-livraison: review
-  epic-1-retrospective: optional
+  1-6-interrupteur-de-module-et-flags-de-livraison: done
+  epic-1-retrospective: done
 
   epic-2: backlog
   2-1-connecter-mon-agenda-google: backlog
@@ -120,3 +120,70 @@ development_status:
   epic-10: backlog
   10-1-effacer-définitivement-un-client: backlog
   epic-10-retrospective: optional
+action_items:
+  - id: "epic-1-retro-item-1-un-seul-budget-de-temps-pour-auth-callba"
+    epic: 1
+    action: "Un seul budget de temps pour /auth/callback, sous le WriteTimeout et
+      le budget d arrêt, avec un test des constantes (F1) — story de correctifs avant
+      l epic 2"
+    owner: "dev"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-2-étape-ci-de-compatibilité-n-1-migrate-de"
+    epic: 1
+    action: "Étape CI de compatibilité N-1 : migrate de l arbre courant puis serve
+      de l image tree-<hash> de main, rejeu de /readyz et /api (F2) — story de correctifs
+      avant l epic 2"
+    owner: "dev"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-3-test-reliant-les-noms-de-brique-réservés"
+    epic: 1
+    action: "Test reliant les noms de brique réservés aux routes /api/<x> du noyau
+      (F3) — story de correctifs avant l epic 2"
+    owner: "dev"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-4-contrôler-l-adresse-avant-de-prolonger-u"
+    epic: 1
+    action: "Contrôler l adresse avant de prolonger une session, et smoke : /api en
+      503 sur base arrêtée (F5, F6) — story de correctifs avant l epic 2"
+    owner: "dev"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-5-catalogue-des-erreurs-transverses-dans-h"
+    epic: 1
+    action: "Catalogue des erreurs transverses dans httpx et délai commun, test des
+      codes contre le README, plus message module_disabled et commentaire MinSchemaVersion
+      (F11, F7, F8) — story de correctifs avant l epic 2"
+    owner: "dev"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-6-nettoyer-deferred-work-md-clore-les-5-en"
+    epic: 1
+    action: "Nettoyer deferred-work.md : clore les 5 entrées réglées en citant le
+      commit ou la story (F13)"
+    owner: "Lordkode"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-7-processus-chaque-story-relit-deferred-wo"
+    epic: 1
+    action: "Processus : chaque story relit deferred-work.md et clôt ce qu elle règle
+      ; une entrée reportée trois fois devient une tâche"
+    owner: "Lordkode"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-8-processus-une-story-qui-touche-un-délai"
+    epic: 1
+    action: "Processus : une story qui touche un délai, une migration ou une route
+      /api/<x> note son incidence sur les stories précédentes"
+    owner: "Lordkode"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
+  - id: "epic-1-retro-item-9-processus-chaque-commit-d-une-pr-compile"
+    epic: 1
+    action: "Processus : chaque commit d une PR compile (go build ./... par commit
+      avant de pousser)"
+    owner: "dev"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-1-retro-2026-12-05.md"
