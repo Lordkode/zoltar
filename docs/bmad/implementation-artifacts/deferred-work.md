@@ -15,3 +15,9 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-1-2-migrations-hors-du-demarrage.md`
   summary: Ajouter aux règles non négociables de `CLAUDE.md` que seule `migrate` modifie le schéma (`serve` ne migre jamais) et que les migrations suivent expand/contract.
   evidence: Seule l'arborescence de `CLAUDE.md` le mentionne ; c'est un fichier de contexte d'agent, réservé à l'humain.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-3-modules-et-api-fermee.md`
+  summary: Revoir le port de session avec la vraie session (1.4) : une panne de base doit donner 503 typée et non 500, et le port pourrait renvoyer la session (expiration glissante) plutôt qu'un booléen.
+  evidence: `closedAPI` enveloppe l'erreur de `Authenticate` sans la typer, donc 500 `internal`, alors qu'une lecture du schéma en échec donne 503 `database_unavailable`. Sans effet tant que `ClosedSessions` ne lit rien (sévérité medium, non vérifiée).
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-3-modules-et-api-fermee.md`
+  summary: Épingler `curlimages/curl` par digest dans `scripts/smoke.sh`.
+  evidence: Image en `:latest`, antérieure à cette story, contraire à la règle « images de base et outils de CI épinglés » de `CLAUDE.md`.
