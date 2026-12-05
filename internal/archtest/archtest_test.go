@@ -33,7 +33,7 @@ func TestRepository(t *testing.T) {
 	if rep.Imports == 0 {
 		t.Fatalf("aucun import interne au module %q examiné sous %s", module, root)
 	}
-	for _, want := range []string{"internal/noyau/noyau.go", "internal/platform/httpx/httpx.go", "cmd/zoltar-api/main.go"} {
+	for _, want := range []string{"internal/noyau/noyau.go", "internal/cockpit/cockpit.go", "internal/platform/httpx/httpx.go", "cmd/zoltar-api/main.go"} {
 		if !slices.Contains(rep.Files, want) {
 			t.Errorf("%s non analysé", want)
 		}

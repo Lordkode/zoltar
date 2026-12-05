@@ -1,0 +1,24 @@
+meta {
+  name: GET api cockpit preview (flag activé)
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/cockpit/preview
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.preview: eq true
+}
+
+docs {
+  Flag activé : 200 `{"preview":true}`.
+}

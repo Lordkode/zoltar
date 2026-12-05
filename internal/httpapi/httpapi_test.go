@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -90,11 +91,54 @@ func (fakeAdmin) ReactivateClient(w http.ResponseWriter, r *http.Request) {
 	adminRoute("reactivate")(w, r)
 }
 
-const minSchema = 3
+func (fakeAdmin) ListModules(w http.ResponseWriter, r *http.Request) { adminRoute("modules")(w, r) }
+func (fakeAdmin) EnableModule(w http.ResponseWriter, r *http.Request) {
+	adminRoute("enable-module:"+r.PathValue("module"))(w, r)
+}
+func (fakeAdmin) DisableModule(w http.ResponseWriter, r *http.Request) {
+	adminRoute("disable-module:"+r.PathValue("module"))(w, r)
+}
+func (fakeAdmin) ListFlags(w http.ResponseWriter, r *http.Request) { adminRoute("flags")(w, r) }
+func (fakeAdmin) EnableFlag(w http.ResponseWriter, r *http.Request) {
+	adminRoute("enable-flag:"+r.PathValue("name"))(w, r)
+}
+func (fakeAdmin) DisableFlag(w http.ResponseWriter, r *http.Request) {
+	adminRoute("disable-flag:"+r.PathValue("name"))(w, r)
+}
+func (fakeAdmin) FrontFlags(w http.ResponseWriter, r *http.Request) { adminRoute("front-flags")(w, r) }
+
+// fakeModules est un faux port des interrupteurs : toutes les briques
+// allumées ou éteintes, ou en panne ; il compte les lectures et note
+// l'échéance reçue.
+type fakeModules struct {
+	on          bool
+	err         error
+	reads       int
+	hasDeadline bool
+}
+
+func (f *fakeModules) Enabled(ctx context.Context, _ string) (bool, error) {
+	f.reads++
+	_, f.hasDeadline = ctx.Deadline()
+	return f.on, f.err
+}
+
+func onModules() *fakeModules { return &fakeModules{on: true} }
+
+// cockpitBrick est une fausse brique cockpit : elle répond 200 avec le
+// chemin et l'adresse de la session.
+func cockpitBrick() []Brick {
+	return []Brick{{Name: "cockpit", Routes: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s, _ := noyau.SessionFrom(r.Context())
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"route": "cockpit", "path": r.URL.Path, "email": s.Email})
+	})}}
+}
+
+const minSchema = 4
 
 // newHandler câble un accès qui refuse toute session.
 func newHandler(env string, db Pinger, schema SchemaReader) http.Handler {
-	return NewHandler(env, db, schema, minSchema, &fakeSessions{}, fakeAdmin{}, quiet)
+	return NewHandler(env, db, schema, minSchema, &fakeSessions{}, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 }
 
 func current() *fakeSchema { return &fakeSchema{version: minSchema} }
@@ -338,6 +382,23 @@ func TestClosedAPI(t *testing.T) {
 		{"clients en PUT", minSchema, open, "PUT", "/api/admin/clients/x", "1", http.StatusNotFound, "not_found"},
 		{"clients en PATCH", minSchema, open, "PATCH", "/api/admin/clients/x", "1", http.StatusNotFound, "not_found"},
 		{"retirer en GET", minSchema, open, "GET", "/api/admin/clients/x/retire", "", http.StatusNotFound, "not_found"},
+		{"briques anonyme", minSchema, closed, "GET", "/api/admin/modules", "", http.StatusUnauthorized, "unauthenticated"},
+		{"éteindre anonyme", minSchema, closed, "POST", "/api/admin/modules/cockpit/disable", "1", http.StatusUnauthorized, "unauthenticated"},
+		{"éteindre sans en-tête", minSchema, open, "POST", "/api/admin/modules/cockpit/disable", "", http.StatusForbidden, "csrf_header_missing"},
+		{"allumer sans en-tête", minSchema, open, "POST", "/api/admin/modules/cockpit/enable", "", http.StatusForbidden, "csrf_header_missing"},
+		{"éteindre en GET", minSchema, open, "GET", "/api/admin/modules/cockpit/disable", "", http.StatusNotFound, "not_found"},
+		{"flags admin anonyme", minSchema, closed, "GET", "/api/admin/flags", "", http.StatusUnauthorized, "unauthenticated"},
+		{"activer un flag anonyme", minSchema, closed, "POST", "/api/admin/flags/x/enable", "1", http.StatusUnauthorized, "unauthenticated"},
+		{"activer un flag sans en-tête", minSchema, open, "POST", "/api/admin/flags/x/enable", "", http.StatusForbidden, "csrf_header_missing"},
+		{"désactiver un flag sans en-tête", minSchema, open, "POST", "/api/admin/flags/x/disable", "", http.StatusForbidden, "csrf_header_missing"},
+		{"flags du front anonyme", minSchema, closed, "GET", "/api/flags", "", http.StatusUnauthorized, "unauthenticated"},
+		{"flags du front en POST", minSchema, open, "POST", "/api/flags", "1", http.StatusNotFound, "not_found"},
+		{"flags, schéma ancien", minSchema - 1, open, "GET", "/api/flags", "", http.StatusServiceUnavailable, "schema_incompatible"},
+		{"cockpit anonyme", minSchema, closed, "GET", "/api/cockpit/preview", "", http.StatusUnauthorized, "unauthenticated"},
+		{"cockpit, schéma ancien", minSchema - 1, open, "GET", "/api/cockpit/preview", "", http.StatusServiceUnavailable, "schema_incompatible"},
+		{"cockpit, écriture sans en-tête", minSchema, open, "POST", "/api/cockpit/x", "", http.StatusForbidden, "csrf_header_missing"},
+		{"cockpit, session en panne", minSchema, broken, "GET", "/api/cockpit/preview", "", http.StatusServiceUnavailable, "database_unavailable"},
+		{"préfixe voisin du cockpit", minSchema, open, "GET", "/api/cockpitx", "", http.StatusNotFound, "not_found"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -348,7 +409,7 @@ func TestClosedAPI(t *testing.T) {
 			case broken:
 				sessions = &fakeSessions{err: errors.New("pg : connexion refusée")}
 			}
-			h := NewHandler("staging", fakeDB{}, &fakeSchema{version: tt.schema}, minSchema, sessions, fakeAdmin{}, quiet)
+			h := NewHandler("staging", fakeDB{}, &fakeSchema{version: tt.schema}, minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 			if tt.method == "HEAD" {
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
@@ -368,7 +429,7 @@ func TestClosedAPI(t *testing.T) {
 // La session est lue sous l'échéance de 2 s de la chaîne (elle sera en base).
 func TestClosedAPISessionDeadline(t *testing.T) {
 	sessions := &fakeSessions{ok: true}
-	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, quiet)
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 	request(t, h, "GET", "/api/x", "")
 	if sessions.reads != 1 || !sessions.hasDeadline {
 		t.Fatalf("session lue %d fois, échéance %v : une lecture avec échéance attendue", sessions.reads, sessions.hasDeadline)
@@ -378,7 +439,7 @@ func TestClosedAPISessionDeadline(t *testing.T) {
 // Schéma trop ancien : la session n'est même pas lue (elle sera en base).
 func TestClosedAPISchemaBeforeSession(t *testing.T) {
 	sessions := &fakeSessions{ok: true}
-	h := NewHandler("staging", fakeDB{}, &fakeSchema{version: 0}, minSchema, sessions, fakeAdmin{}, quiet)
+	h := NewHandler("staging", fakeDB{}, &fakeSchema{version: 0}, minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 	request(t, h, "GET", "/api/x", "")
 	if sessions.reads != 0 {
 		t.Fatalf("session lue %d fois sur un schéma trop ancien", sessions.reads)
@@ -390,7 +451,7 @@ func TestClosedAPISchemaBeforeSession(t *testing.T) {
 func TestClosedAPISessionError(t *testing.T) {
 	var logs strings.Builder
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{err: errors.New("pg : connexion refusée")}, fakeAdmin{}, log)
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{err: errors.New("pg : connexion refusée")}, fakeAdmin{}, onModules(), cockpitBrick(), log)
 	code, errCode, msg := request(t, h, "GET", "/api/x", "")
 	if code != http.StatusServiceUnavailable || errCode != "database_unavailable" {
 		t.Fatalf("= %d %q, 503 database_unavailable attendu", code, errCode)
@@ -407,7 +468,7 @@ func TestClosedAPISessionError(t *testing.T) {
 // même avec une session et l'en-tête.
 func TestWebhooksNotFound(t *testing.T) {
 	for _, sessions := range []*fakeSessions{{}, {ok: true}} {
-		h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, quiet)
+		h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 		for _, path := range []string{"/webhooks", "/webhooks/", "/webhooks/x", "/webhooks/google/calendar"} {
 			for _, method := range []string{"GET", "POST", "DELETE"} {
 				for _, csrf := range []string{"", "1"} {
@@ -423,7 +484,7 @@ func TestWebhooksNotFound(t *testing.T) {
 // Routes publiques : aucune session demandée, comportement inchangé.
 func TestPublicRoutesWithoutSession(t *testing.T) {
 	sessions := &fakeSessions{}
-	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, quiet)
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 	for _, path := range []string{"/healthz", "/readyz", "/version"} {
 		if code, _ := do(t, h, "GET", path); code != http.StatusOK {
 			t.Errorf("%s = %d, 200 attendu sans session", path, code)
@@ -438,7 +499,7 @@ func TestPublicRoutesWithoutSession(t *testing.T) {
 // noyau sont atteints une fois la chaîne passée.
 func TestAPIRoutesReceiveSession(t *testing.T) {
 	sessions := &fakeSessions{ok: true}
-	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, quiet)
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 	code, body := do(t, h, "GET", "/api/me")
 	if code != http.StatusOK || body["route"] != "me" || body["email"] != fakeEmail {
 		t.Fatalf("GET /api/me = %d %v, 200 avec l'adresse de la session attendu", code, body)
@@ -457,7 +518,7 @@ func TestAPIRoutesReceiveSession(t *testing.T) {
 func TestAuthRoutes(t *testing.T) {
 	for _, path := range []string{"/auth/login", "/auth/callback"} {
 		sessions := &fakeSessions{}
-		h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, quiet)
+		h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 		code, body := do(t, h, "GET", path)
 		if code != http.StatusOK || body["route"] != strings.TrimPrefix(path, "/auth/") {
 			t.Errorf("GET %s = %d %v, handler du noyau attendu", path, code, body)
@@ -467,7 +528,7 @@ func TestAuthRoutes(t *testing.T) {
 		}
 
 		sessions = &fakeSessions{}
-		h = NewHandler("staging", fakeDB{}, &fakeSchema{version: minSchema - 1}, minSchema, sessions, fakeAdmin{}, quiet)
+		h = NewHandler("staging", fakeDB{}, &fakeSchema{version: minSchema - 1}, minSchema, sessions, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 		if code, errCode, _ := request(t, h, "GET", path, ""); code != http.StatusServiceUnavailable || errCode != "schema_incompatible" {
 			t.Errorf("GET %s sur schéma ancien = %d %q, 503 schema_incompatible attendu", path, code, errCode)
 		}
@@ -475,7 +536,7 @@ func TestAuthRoutes(t *testing.T) {
 			t.Errorf("GET %s sur schéma ancien : handler appelé %v", path, sessions.calls)
 		}
 
-		h = NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{}, fakeAdmin{}, quiet)
+		h = NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{}, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", path, nil))
 		if rec.Code != http.StatusMethodNotAllowed {
@@ -487,7 +548,7 @@ func TestAuthRoutes(t *testing.T) {
 // Les routes d'administration des clients sont montées derrière la chaîne et
 // reçoivent l'identifiant du chemin.
 func TestAdminClientsRoutes(t *testing.T) {
-	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, quiet)
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
 	for _, tc := range []struct{ method, path, route, id string }{
 		{"GET", "/api/admin/clients", "list", ""},
 		{"POST", "/api/admin/clients", "declare", ""},
@@ -503,5 +564,123 @@ func TestAdminClientsRoutes(t *testing.T) {
 		if rec.Code != http.StatusOK || body["route"] != tc.route || body["id"] != tc.id {
 			t.Errorf("%s %s = %d %q, route %q id %q attendus", tc.method, tc.path, rec.Code, rec.Body.String(), tc.route, tc.id)
 		}
+	}
+}
+
+// Les routes des briques et des flags sont montées derrière la chaîne et
+// reçoivent le nom du chemin.
+func TestAdminSwitchesRoutes(t *testing.T) {
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
+	for _, tc := range []struct{ method, path, route string }{
+		{"GET", "/api/admin/modules", "modules"},
+		{"POST", "/api/admin/modules/cockpit/enable", "enable-module:cockpit"},
+		{"POST", "/api/admin/modules/finance/disable", "disable-module:finance"},
+		{"GET", "/api/admin/flags", "flags"},
+		{"POST", "/api/admin/flags/cockpit_preview/enable", "enable-flag:cockpit_preview"},
+		{"POST", "/api/admin/flags/cockpit_preview/disable", "disable-flag:cockpit_preview"},
+		{"GET", "/api/flags", "front-flags"},
+	} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+		r.Header.Set("X-Zoltar-Request", "1")
+		h.ServeHTTP(rec, r)
+		var body map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusOK || body["route"] != tc.route {
+			t.Errorf("%s %s = %d %q, route %q attendue", tc.method, tc.path, rec.Code, rec.Body.String(), tc.route)
+		}
+	}
+}
+
+// Brique éteinte : /api/cockpit/... répond 503 module_disabled, sans
+// atteindre la brique ; l'administration, la session et /api/flags restent
+// servis. Allumée, la brique reçoit la requête avec la session.
+func TestModuleGate(t *testing.T) {
+	modules := &fakeModules{}
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, modules, cockpitBrick(), quiet)
+	for _, path := range []string{"/api/cockpit/preview", "/api/cockpit/", "/api/cockpit", "/api/cockpit/inconnu"} {
+		for _, method := range []string{"GET", "POST"} {
+			code, errCode, msg := request(t, h, method, path, "1")
+			if code != http.StatusServiceUnavailable || errCode != "module_disabled" || msg == "" {
+				t.Errorf("%s %s brique éteinte = %d %q, 503 module_disabled attendu", method, path, code, errCode)
+			}
+		}
+	}
+	if !modules.hasDeadline {
+		t.Error("interrupteur lu sans échéance")
+	}
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/api/me"},
+		{"POST", "/api/logout"},
+		{"GET", "/api/flags"},
+		{"GET", "/api/admin/modules"},
+		{"POST", "/api/admin/modules/cockpit/enable"},
+		{"GET", "/api/admin/clients"},
+	} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+		r.Header.Set("X-Zoltar-Request", "1")
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s %s brique éteinte = %d %s, 200 attendu", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	reads := modules.reads
+	modules.on = true
+	code, body := do(t, h, "GET", "/api/cockpit/preview")
+	if code != http.StatusOK || body["route"] != "cockpit" || body["path"] != "/api/cockpit/preview" || body["email"] != fakeEmail {
+		t.Fatalf("brique allumée = %d %v, routes du cockpit avec la session attendues", code, body)
+	}
+	if modules.reads != reads+1 {
+		t.Fatalf("interrupteur lu %d fois pour une requête, 1 attendue", modules.reads-reads)
+	}
+}
+
+// L'interrupteur n'est lu qu'après la chaîne /api : ni sans session, ni sur
+// un schéma trop ancien.
+func TestModuleGateAfterChain(t *testing.T) {
+	modules := &fakeModules{}
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{}, fakeAdmin{}, modules, cockpitBrick(), quiet)
+	if code, errCode, _ := request(t, h, "GET", "/api/cockpit/preview", ""); code != http.StatusUnauthorized || errCode != "unauthenticated" {
+		t.Fatalf("anonyme, brique éteinte = %d %q, 401 attendu", code, errCode)
+	}
+	h = NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, modules, cockpitBrick(), quiet)
+	if code, errCode, _ := request(t, h, "POST", "/api/cockpit/preview", ""); code != http.StatusForbidden || errCode != "csrf_header_missing" {
+		t.Fatalf("écriture sans en-tête, brique éteinte = %d %q, 403 attendu", code, errCode)
+	}
+	if modules.reads != 0 {
+		t.Fatalf("interrupteur lu %d fois avant la fin de la chaîne", modules.reads)
+	}
+}
+
+// Brique montée mais non déclarée au noyau (défaut de câblage) : 500
+// internal, détail au journal, jamais une ouverture.
+func TestModuleGateUndeclared(t *testing.T) {
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	modules := &fakeModules{on: true, err: fmt.Errorf("%w : %q", noyau.ErrModuleNotFound, "cockpit")}
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, modules, cockpitBrick(), log)
+	code, errCode, _ := request(t, h, "GET", "/api/cockpit/preview", "")
+	if code != http.StatusInternalServerError || errCode != "internal" {
+		t.Fatalf("= %d %q, 500 internal attendu", code, errCode)
+	}
+	if !strings.Contains(logs.String(), "brique inconnue") || strings.Contains(logs.String(), "interrupteur impossible") {
+		t.Fatalf("journal inattendu : %q", logs.String())
+	}
+}
+
+// Interrupteur illisible : 503 database_unavailable, jamais une ouverture ;
+// détail dans le journal seulement.
+func TestModuleGateError(t *testing.T) {
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	modules := &fakeModules{on: true, err: errors.New("pg : connexion refusée")}
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, modules, cockpitBrick(), log)
+	code, errCode, msg := request(t, h, "GET", "/api/cockpit/preview", "")
+	if code != http.StatusServiceUnavailable || errCode != "database_unavailable" || strings.Contains(msg, "pg") {
+		t.Fatalf("= %d %q %q, 503 database_unavailable attendu", code, errCode, msg)
+	}
+	if !strings.Contains(logs.String(), "pg : connexion refusée") {
+		t.Fatalf("détail absent du journal : %q", logs.String())
 	}
 }

@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -32,11 +33,22 @@ var (
 		"en-tête X-Zoltar-Request: 1 requis pour toute écriture")
 	errNotFound            = httpx.NotFound("not_found", "ressource introuvable")
 	errDatabaseUnavailable = httpx.Unavailable("database_unavailable", "base de données indisponible")
+	errModuleDisabled      = httpx.Unavailable("module_disabled",
+		"brique éteinte : la rallumer par POST /api/admin/modules/{module}/enable")
 )
+
+// Brick est une brique montée sous /api/<Name>/, derrière son interrupteur.
+// Routes reçoit les chemins complets (/api/<Name>/...).
+type Brick struct {
+	Name   string
+	Routes http.Handler
+}
 
 // NewHandler assemble les routes. minSchema est la plus petite version de
 // schéma acceptée par le binaire ; access est le port de session et le
-// parcours de connexion du noyau ; admin, l'administration des clients.
+// parcours de connexion du noyau ; admin, l'administration du noyau (clients,
+// briques, flags) ; modules, le port des interrupteurs ; bricks, les briques
+// enregistrées par cmd.
 //   - GET /healthz : le processus répond (liveness, HEALTHCHECK Docker). Ne touche pas la base.
 //   - GET /readyz  : la base est joignable et son schéma assez récent (readiness, smoke tests).
 //   - GET /version : environnement et identité de l'image.
@@ -45,11 +57,19 @@ var (
 //   - /api/...     : fermée par défaut, dans cet ordre (NFR-1) : schéma trop
 //     ancien (503 schema_incompatible), pas de session (401 unauthenticated),
 //     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Routes :
-//     GET /api/me, POST /api/logout, GET et POST /api/admin/clients,
-//     POST /api/admin/clients/{id}/retire et …/reactivate ; toute autre :
+//     GET /api/me, POST /api/logout, GET /api/flags, GET et POST
+//     /api/admin/clients, POST /api/admin/clients/{id}/retire et
+//     …/reactivate, GET /api/admin/modules, POST
+//     /api/admin/modules/{module}/enable et …/disable, GET /api/admin/flags,
+//     POST /api/admin/flags/{name}/enable et …/disable ; toute autre :
 //     404 not_found.
+//   - /api/<brique>/... : après la chaîne /api, 503 module_disabled si la
+//     brique est éteinte (503 database_unavailable si l'interrupteur est
+//     illisible), puis les routes de la brique. Tout le reste de /api est
+//     servi brique éteinte.
 //   - /webhooks... : 404 not_found, quelle que soit la méthode.
-func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, access noyau.Access, admin noyau.Admin, log *slog.Logger) http.Handler {
+func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, access noyau.Access, admin noyau.Admin,
+	modules noyau.Modules, bricks []Brick, log *slog.Logger) http.Handler {
 	gate := &schemaGate{reader: schema, min: minSchema}
 	mux := http.NewServeMux()
 
@@ -93,6 +113,18 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 	routes.HandleFunc("POST /api/admin/clients", admin.DeclareClient)
 	routes.HandleFunc("POST /api/admin/clients/{id}/retire", admin.RetireClient)
 	routes.HandleFunc("POST /api/admin/clients/{id}/reactivate", admin.ReactivateClient)
+	routes.HandleFunc("GET /api/admin/modules", admin.ListModules)
+	routes.HandleFunc("POST /api/admin/modules/{module}/enable", admin.EnableModule)
+	routes.HandleFunc("POST /api/admin/modules/{module}/disable", admin.DisableModule)
+	routes.HandleFunc("GET /api/admin/flags", admin.ListFlags)
+	routes.HandleFunc("POST /api/admin/flags/{name}/enable", admin.EnableFlag)
+	routes.HandleFunc("POST /api/admin/flags/{name}/disable", admin.DisableFlag)
+	routes.HandleFunc("GET /api/flags", admin.FrontFlags)
+	for _, b := range bricks {
+		h := moduleGate(modules, b.Name, log, b.Routes)
+		routes.Handle("/api/"+b.Name, h)
+		routes.Handle("/api/"+b.Name+"/", h)
+	}
 	routes.Handle("/", notFound)
 	api := closedAPI(gate, access, log, routes)
 	mux.Handle("/api", api)
@@ -146,6 +178,30 @@ func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(noyau.WithSession(r.Context(), session)))
+	})
+}
+
+// moduleGate ne laisse passer vers next que si la brique name est allumée :
+// sinon 503 module_disabled. Lecture illisible : 503 database_unavailable ;
+// brique montée mais non déclarée au noyau : 500 internal ; jamais une
+// ouverture. Placé après la chaîne /api : seule une session
+// authentifiée apprend qu'une brique est éteinte.
+func moduleGate(modules noyau.Modules, name string, log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		on, err := modules.Enabled(ctx, name)
+		cancel()
+		switch {
+		case errors.Is(err, noyau.ErrModuleNotFound):
+			httpx.WriteError(w, log, err) // brique non déclarée : 500 internal, détail au journal
+		case err != nil:
+			log.Error("lecture de l'interrupteur impossible", "module", name, "err", err)
+			httpx.WriteError(w, log, errDatabaseUnavailable)
+		case !on:
+			httpx.WriteError(w, log, errModuleDisabled)
+		default:
+			next.ServeHTTP(w, r)
+		}
 	})
 }
 

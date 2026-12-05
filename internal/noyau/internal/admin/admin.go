@@ -1,6 +1,9 @@
-// Package admin est l'adaptateur HTTP de l'administration des clients
-// (story 1.5) : GET /api/admin/clients, POST /api/admin/clients,
-// POST /api/admin/clients/{id}/retire et POST /api/admin/clients/{id}/reactivate.
+// Package admin est l'adaptateur HTTP de l'administration du noyau :
+//   - les clients (story 1.5) : GET /api/admin/clients, POST /api/admin/clients,
+//     POST /api/admin/clients/{id}/retire et POST /api/admin/clients/{id}/reactivate ;
+//   - les briques et les flags (story 1.6, switches.go) : GET /api/admin/modules,
+//     POST /api/admin/modules/{module}/enable|disable, GET /api/admin/flags,
+//     POST /api/admin/flags/{name}/enable|disable et GET /api/flags.
 //
 // Les handlers sont montés par httpapi derrière la chaîne /api (schéma →
 // session → anti-CSRF) : ils ne contrôlent ni session ni en-tête. Ils

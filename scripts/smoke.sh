@@ -16,6 +16,10 @@
 #      clients : session posée par psql, /api/admin/clients sans session 401,
 #      avec session 200 et le contexte perso ; déclaration d'un client fictif
 #      201 ; retrait du perso 409 personal_context_immutable ;
+#      flags : /api/flags liste chaque flag déclaré, désactivé, et sa route
+#      répond 404 feature_disabled ; activé, elle répond 200 ; cockpit éteint :
+#      /api/cockpit/... 503 module_disabled, /api/admin et /api/me 200 ;
+#      rallumé, le cockpit répond de nouveau ;
 #      un second migrate ne fait rien (code 0)
 #      base plus récente (rollback) : migrate avertit, code 0
 #   5. /version expose le tree hash
@@ -27,6 +31,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ID="zoltar-smoke-$$"
 IMAGE="zoltar-api:smoke"
 POSTGRES_IMAGE=postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328   # même image que ci.sh db-tests
+CURL_IMAGE=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
 TREE="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^{tree}' || echo dev)"
 
 cleanup() {
@@ -38,9 +43,9 @@ fail() { printf 'ÉCHEC : %s\n' "$*" >&2; docker logs "$ID-api" 2>&1 | tail -20 
 
 # Appel HTTP depuis un conteneur du même réseau (aucun port publié, même en local).
 # Méthode facultative en second argument (GET par défaut).
-http() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -w '%{http_code}' -X "${2:-GET}" "http://$ID-api:8080$1"; }
-body() { docker run --rm --network "$ID" curlimages/curl:latest -s -X "${2:-GET}" "http://$ID-api:8080$1"; }
-headers() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -D - "http://$ID-api:8080$1"; }
+http() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -w '%{http_code}' -X "${2:-GET}" "http://$ID-api:8080$1"; }
+body() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -X "${2:-GET}" "http://$ID-api:8080$1"; }
+headers() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -D - "http://$ID-api:8080$1"; }
 
 # Variables de serve. Les valeurs de connexion sont factices : aucun appel à
 # Google n'a lieu dans le smoke test.
@@ -173,7 +178,7 @@ docker exec "$ID-db" psql -q -U zoltar -d zoltar -c \
 api() {
   local data=()
   [[ -n "${3:-}" ]] && data=(--data "$3")
-  docker run --rm --network "$ID" curlimages/curl:latest -s -w '\n%{http_code}' -X "$1" \
+  docker run --rm --network "$ID" "$CURL_IMAGE" -s -w '\n%{http_code}' -X "$1" \
     -H "Cookie: __Host-zoltar_session=$SESSION" -H 'X-Zoltar-Request: 1' \
     -H 'Content-Type: application/json' "${data[@]}" "http://$ID-api:8080$2"
 }
@@ -190,6 +195,61 @@ out="$(api POST "/api/admin/clients/$PERSO/retire")"
 [[ "$(tail -n1 <<<"$out")" == 409 ]] || fail "retrait du perso : 409 attendu : $out"
 grep -q '"code":"personal_context_immutable"' <<<"$out" || fail "retrait du perso : personal_context_immutable attendu : $out"
 echo "ok  clients : 401 sans session, perso listé, client fictif déclaré (201), perso immuable (409)"
+
+# Interrupteurs et flags (story 1.6). Chaque flag déclaré, avec la route
+# qu'il garde : un flag ajouté au code sans être ajouté ici fait échouer la
+# comparaison avec /api/flags.
+declare -A FLAG_ROUTES=([cockpit_preview]=/api/cockpit/preview)
+status() { tail -n1 <<<"$1"; }
+# expect OUT STATUT MOTIF QUOI : statut (dernière ligne de api) et extrait du corps.
+expect() {
+  [[ "$(status "$1")" == "$2" ]] || fail "$4 : $2 attendu : $1"
+  grep -q -- "$3" <<<"$1" || fail "$4 : $3 absent : $1"
+}
+[[ "$(http /api/flags)" == 401 ]] || fail "GET /api/flags sans session : 401 attendu"
+out="$(api GET /api/flags)"
+[[ "$(status "$out")" == 200 ]] || fail "GET /api/flags : 200 attendu : $out"
+got="$(grep -o '"[a-z0-9_]*":\(true\|false\)' <<<"$out" | sort)"
+want="$(for f in "${!FLAG_ROUTES[@]}"; do printf '"%s":false\n' "$f"; done | sort)"
+[[ "$got" == "$want" ]] || fail "GET /api/flags : $got ; attendu, tous désactivés : $want"
+for f in "${!FLAG_ROUTES[@]}"; do
+  out="$(api GET "${FLAG_ROUTES[$f]}")"
+  expect "$out" 404 '"code":"feature_disabled"' "flag $f désactivé : ${FLAG_ROUTES[$f]}"
+done
+echo "ok  flags : chaque flag déclaré désactivé sur base neuve, sa route 404 feature_disabled"
+
+out="$(api POST /api/admin/flags/inconnu/enable)"
+expect "$out" 404 '"code":"flag_not_found"' "flag inconnu"
+out="$(api POST /api/admin/flags/cockpit_preview/enable)"
+expect "$out" 200 '"enabled":true' "activer cockpit_preview"
+out="$(api GET /api/cockpit/preview)"
+expect "$out" 200 '"preview":true' "cockpit_preview activé"
+out="$(api POST /api/admin/flags/cockpit_preview/disable)"
+expect "$out" 200 '"enabled":false' "désactiver cockpit_preview"
+[[ "$(status "$(api GET /api/cockpit/preview)")" == 404 ]] || fail "cockpit_preview désactivé : 404 attendu"
+echo "ok  flags : inconnu 404 flag_not_found, activé 200, désactivé 404"
+
+# Sans l'en-tête anti-CSRF, l'interrupteur ne bascule pas.
+code="$(docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -w '%{http_code}' -X POST \
+  -H "Cookie: __Host-zoltar_session=$SESSION" "http://$ID-api:8080/api/admin/modules/cockpit/disable")"
+[[ "$code" == 403 ]] || fail "éteindre sans en-tête : 403 attendu, $code"
+out="$(api POST /api/admin/modules/finance/disable)"
+expect "$out" 404 '"code":"module_not_found"' "brique inconnue"
+out="$(api POST /api/admin/modules/cockpit/disable)"
+expect "$out" 200 '"name":"cockpit","enabled":false' "éteindre le cockpit"
+out="$(api GET /api/cockpit/preview)"
+expect "$out" 503 '"code":"module_disabled"' "cockpit éteint"
+for path in /api/admin/modules /api/me /api/flags; do
+  out="$(api GET "$path")"
+  [[ "$(status "$out")" == 200 ]] || fail "cockpit éteint : GET $path devrait rester à 200 : $out"
+done
+grep -q '"modules":\[{"name":"cockpit","enabled":false' <<<"$(api GET /api/admin/modules)" ||
+  fail "GET /api/admin/modules : cockpit éteint attendu"
+out="$(api POST /api/admin/modules/cockpit/enable)"
+expect "$out" 200 '"enabled":true' "rallumer le cockpit"
+out="$(api GET /api/cockpit/preview)"
+expect "$out" 404 '"code":"feature_disabled"' "cockpit rallumé : la brique devrait répondre de nouveau"
+echo "ok  interrupteur : sans en-tête 403, inconnu 404, éteint 503 module_disabled (admin et me 200), rallumé"
 
 out="$(migrate)" || fail "second migrate : $out"
 grep -q 'déjà à jour' <<<"$out" || fail "second migrate : « déjà à jour » attendu : $out"

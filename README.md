@@ -10,7 +10,7 @@ Pour l'instant, une api minimale en Go : `zoltar-api`, qui sert de squelette pou
 | `GET /readyz` | Postgres est joignable et son schéma assez récent (200 ; sinon 503, `schema_incompatible` si le schéma est trop ancien) |
 | `GET /auth/login` | lance la connexion Google (OIDC, PKCE S256, `state` et `nonce`) : transaction en base valable 10 min, cookie de transaction, 302 vers Google. Publique, mais 503 `schema_incompatible` sur un schéma trop ancien |
 | `GET /auth/callback` | retour de Google : session créée et 302 vers `${ZOLTAR_PUBLIC_URL}/` si l'adresse est vérifiée et égale à `ZOLTAR_ALLOWED_EMAIL` ; sinon erreur JSON (`login_state_invalid`, `login_expired`, `login_denied`, `login_id_token_invalid`, `login_email_not_verified`, `login_email_not_allowed`, `login_provider_unavailable`) |
-| `/api/...` | fermée par défaut, dans cet ordre : 503 `schema_incompatible` si le schéma est trop ancien, 401 `unauthenticated` sans session (503 `database_unavailable` si la base ne répond pas), 403 `csrf_header_missing` pour une écriture (toute méthode hors GET, HEAD, OPTIONS) sans `X-Zoltar-Request: 1`. Routes : `GET /api/me` (`{"email":"…"}`), `POST /api/logout` (204), l'administration des clients sous `/api/admin/clients` (ci-dessous) ; toute autre : 404 `not_found` |
+| `/api/...` | fermée par défaut, dans cet ordre : 503 `schema_incompatible` si le schéma est trop ancien, 401 `unauthenticated` sans session (503 `database_unavailable` si la base ne répond pas), 403 `csrf_header_missing` pour une écriture (toute méthode hors GET, HEAD, OPTIONS) sans `X-Zoltar-Request: 1`. Routes : `GET /api/me` (`{"email":"…"}`), `POST /api/logout` (204), `GET /api/flags`, l'administration sous `/api/admin` (ci-dessous) et les routes du cockpit sous `/api/cockpit/` ; toute autre : 404 `not_found` |
 | `/webhooks...` | 404 `not_found` : Zoltar ne reçoit rien de l'extérieur |
 | `GET /version` | environnement, hash d'arbre Git et commit de l'image |
 
@@ -25,11 +25,24 @@ Les clients vivent dans `noyau.clients`, jamais dans le repo : on les déclare, 
 | `POST /api/admin/clients/{id}/retire` | 200 et le client, `retired_at` posé (inchangé s'il l'était déjà) ; 409 `personal_context_immutable` pour le perso, 404 `client_not_found` |
 | `POST /api/admin/clients/{id}/reactivate` | 200 et le client, `retired_at` à `null` ; mêmes erreurs |
 
+Le cockpit est la première brique (`internal/cockpit`). Une brique s'éteint et un flag de livraison cache une fonctionnalité inachevée, sans redéploiement : l'état vit dans `noyau.modules` et `noyau.flags`, jamais dans l'environnement ni la configuration. Seuls les briques et les flags déclarés dans le code (enregistrés par `cmd/zoltar-api`) existent pour l'api : un flag déclaré sans ligne en base compte comme désactivé, une ligne sans déclaration est ignorée. La migration crée la brique `cockpit` allumée et chaque flag désactivé. Les lectures passent par un cache de 5 s par processus : un basculement prend effet tout de suite dans le processus qui le fait, en 5 s au plus ailleurs. Une panne de la base pendant un contrôle donne 503 `database_unavailable`, jamais une ouverture.
+
+| Route (derrière la chaîne `/api`) | Rôle |
+|---|---|
+| `GET /api/admin/modules` | `{"modules":[{"name","enabled","updated_at"}]}`, les briques déclarées |
+| `POST /api/admin/modules/{module}/disable` | 200 et la brique, éteinte (idempotent) : `/api/cockpit/...` répond alors 503 `module_disabled` ; `/api/admin`, `/api/me`, `/api/logout` et `/api/flags` restent servis ; 404 `module_not_found` |
+| `POST /api/admin/modules/{module}/enable` | 200 et la brique, rallumée ; mêmes erreurs |
+| `GET /api/admin/flags` | `{"flags":[{"name","owner","enabled","updated_at"}]}`, les flags déclarés avec leur module propriétaire (`updated_at` à `null` sans ligne en base) |
+| `POST /api/admin/flags/{name}/enable` | 200 et le flag, activé (ligne créée si absente, idempotent) ; 404 `flag_not_found` |
+| `POST /api/admin/flags/{name}/disable` | 200 et le flag, désactivé ; mêmes erreurs |
+| `GET /api/flags` | `{"flags":{"<nom>":false}}`, pour la navigation du front ; l'api reste seule juge sur chaque route |
+| `GET /api/cockpit/preview` | route de démonstration derrière le flag `cockpit_preview` : 404 `feature_disabled` désactivé, 200 `{"preview":true}` activé. Elle et son flag seront retirés quand le premier vrai flag arrivera |
+
 La session vit dans `noyau.sessions` : identifiant aléatoire de 256 bits dans un cookie `__Host-zoltar_session` (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, sans `Domain`, dans tous les environnements), dont la base ne garde que le SHA-256 ; 12 h glissantes, 7 jours au plus. Seul l'ID token de Google sert, puis il est jeté. En local sur `http://localhost`, les cookies `__Host-` et `Secure` ne sont acceptés que par un navigateur qui traite `localhost` comme un contexte sécurisé (Chrome, Firefox).
 
 `serve` exige, en plus de `ZOLTAR_ENV`, `ZOLTAR_API_PORT` et `PG*` : `ZOLTAR_PUBLIC_URL`, `ZOLTAR_ALLOWED_EMAIL`, `ZOLTAR_LOGIN_OAUTH_CLIENT_ID` et `ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET` (ADR-0006). Côté `zoltar-infra`, avant de déployer : ces secrets dans `secrets.sops.env`, et l'URI de retour `${ZOLTAR_PUBLIC_URL}/auth/callback` déclarée dans la console Google du client de connexion.
 
-Le code suit un monolithe modulaire (AD-1) : `internal/platform` (technique, sans domaine), puis les modules `internal/noyau` et ses briques, chacun avec ses détails sous `internal/<module>/internal/`. Les imports vont dans un seul sens : brique → noyau → platform → config, buildinfo ; `internal/httpapi` assemble les routes au-dessus des modules, et seul `cmd/zoltar-api`, racine de composition, l'importe. Une brique n'importe aucune autre brique. `internal/archtest` vérifie ces règles.
+Le code suit un monolithe modulaire (AD-1) : `internal/platform` (technique, sans domaine), puis les modules `internal/noyau` et ses briques (`internal/cockpit`), chacun avec ses détails sous `internal/<module>/internal/`. Les imports vont dans un seul sens : brique → noyau → platform → config, buildinfo ; `internal/httpapi` assemble les routes au-dessus des modules, et seul `cmd/zoltar-api`, racine de composition, l'importe. Une brique n'importe aucune autre brique. `internal/archtest` vérifie ces règles.
 
 ## Développement
 Prérequis : Go (la version de `go.mod` est téléchargée automatiquement) et Docker.

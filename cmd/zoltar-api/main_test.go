@@ -3,8 +3,14 @@ package main
 import (
 	"bytes"
 	"errors"
+	"log/slog"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Lordkode/zoltar/internal/cockpit"
+	"github.com/Lordkode/zoltar/internal/noyau"
 )
 
 // Couvre la matrice I/O de la story 1.1 (AD-13) : l'aiguillage seul, sans
@@ -142,5 +148,27 @@ func TestRealMain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Chaque brique déclarée au noyau est montée par httpapi, et inversement,
+// dans le même ordre.
+func TestBricksDeclaredAndMounted(t *testing.T) {
+	declared := declaredBricks()
+	mounted := mountedBricks(nil, slog.New(slog.DiscardHandler))
+	if len(declared) == 0 || len(declared) != len(mounted) {
+		t.Fatalf("%d briques déclarées, %d montées", len(declared), len(mounted))
+	}
+	for i := range declared {
+		if declared[i].Name != mounted[i].Name || mounted[i].Routes == nil {
+			t.Errorf("brique %d : déclarée %q, montée %q", i, declared[i].Name, mounted[i].Name)
+		}
+	}
+	if declared[0].Name != cockpit.Name || !slices.Equal(declared[0].Flags, cockpit.Flags()) {
+		t.Fatalf("cockpit mal déclaré : %+v", declared[0])
+	}
+	// Le registre est valide : serve ne refusera pas de démarrer.
+	if _, err := noyau.NewSwitches(nil, declared, coreFlags(), time.Now, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("registre refusé : %v", err)
 	}
 }
