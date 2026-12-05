@@ -13,6 +13,9 @@
 #      /api/me 401) et /webhooks répond 404 ; /auth/login redirige vers Google
 #      (PKCE S256) avec un cookie de transaction HttpOnly, Secure, SameSite=Lax ;
 #      /auth/callback sans cookie : 400 login_state_invalid ;
+#      clients : session posée par psql, /api/admin/clients sans session 401,
+#      avec session 200 et le contexte perso ; déclaration d'un client fictif
+#      201 ; retrait du perso 409 personal_context_immutable ;
 #      un second migrate ne fait rien (code 0)
 #      base plus récente (rollback) : migrate avertit, code 0
 #   5. /version expose le tree hash
@@ -159,6 +162,34 @@ echo "ok  /auth/login : 302 vers Google (PKCE S256), cookie HttpOnly; Secure; Sa
 grep -q '"code":"login_state_invalid"' <<<"$(body '/auth/callback?state=x&code=y')" ||
   fail "/auth/callback sans cookie : login_state_invalid attendu"
 echo "ok  /auth/callback sans cookie : 400 login_state_invalid"
+
+# Clients (story 1.5). La session est posée directement en base, comme le
+# ferait /auth/callback : la base ne garde que le SHA-256 de la valeur du cookie.
+SESSION="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
+docker exec "$ID-db" psql -q -U zoltar -d zoltar -c \
+  "INSERT INTO noyau.sessions (id_hash, email, created_at, last_seen_at)
+   VALUES (sha256(convert_to('$SESSION', 'UTF8')), 'moi@smoke.example', now(), now())" >/dev/null
+# Appel avec la session et l'en-tête anti-CSRF ; corps puis statut en dernière ligne.
+api() {
+  local data=()
+  [[ -n "${3:-}" ]] && data=(--data "$3")
+  docker run --rm --network "$ID" curlimages/curl:latest -s -w '\n%{http_code}' -X "$1" \
+    -H "Cookie: __Host-zoltar_session=$SESSION" -H 'X-Zoltar-Request: 1' \
+    -H 'Content-Type: application/json' "${data[@]}" "http://$ID-api:8080$2"
+}
+PERSO=00000000-0000-7000-8000-000000000001
+[[ "$(http /api/admin/clients)" == 401 ]] || fail "GET /api/admin/clients sans session : 401 attendu"
+out="$(api GET /api/admin/clients)"
+[[ "$(tail -n1 <<<"$out")" == 200 ]] || fail "GET /api/admin/clients avec session : 200 attendu : $out"
+grep -q "\"id\":\"$PERSO\",\"kind\":\"personal\",\"name\":\"Perso\"" <<<"$out" ||
+  fail "GET /api/admin/clients : contexte perso absent : $out"
+out="$(api POST /api/admin/clients '{"name":"  Client Smoke "}')"
+[[ "$(tail -n1 <<<"$out")" == 201 ]] || fail "déclaration d'un client fictif : 201 attendu : $out"
+grep -q '"name":"Client Smoke"' <<<"$out" || fail "déclaration : nom normalisé absent : $out"
+out="$(api POST "/api/admin/clients/$PERSO/retire")"
+[[ "$(tail -n1 <<<"$out")" == 409 ]] || fail "retrait du perso : 409 attendu : $out"
+grep -q '"code":"personal_context_immutable"' <<<"$out" || fail "retrait du perso : personal_context_immutable attendu : $out"
+echo "ok  clients : 401 sans session, perso listé, client fictif déclaré (201), perso immuable (409)"
 
 out="$(migrate)" || fail "second migrate : $out"
 grep -q 'déjà à jour' <<<"$out" || fail "second migrate : « déjà à jour » attendu : $out"

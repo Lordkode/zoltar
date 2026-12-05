@@ -1,0 +1,24 @@
+meta {
+  name: POST api logout
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/logout
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Supprime la session en base : rejouer ensuite « GET api me » donne 401. Se reconnecter dans le navigateur et recopier le nouveau cookie dans `sessionId`.
+}

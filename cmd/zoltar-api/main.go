@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -152,9 +153,12 @@ func run(log *slog.Logger) error {
 		Provider:     googleProvider,
 	}, pool, time.Now, log)
 
+	// Clients du noyau (story 1.5) : horloge et générateur d'UUIDv7 injectés.
+	clients := noyau.NewClients(pool, time.Now, uuid.NewV7, log)
+
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
-		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, access, log),
+		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, access, clients, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

@@ -12,12 +12,15 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`, `/auth/login`, `/auth/callback`, `/api/`) ;
   `/readyz`, `/auth` et `/api` en 503 `schema_incompatible` sous `migrations.MinSchemaVersion` ; `/api` fermée par
   défaut (schéma → session → anti-CSRF `X-Zoltar-Request: 1` sur les écritures), session dans le contexte,
-  `GET /api/me` et `POST /api/logout` ; `/webhooks` en 404
+  `GET /api/me`, `POST /api/logout`, `GET`/`POST /api/admin/clients`, `POST /api/admin/clients/{id}/retire`
+  et `…/reactivate` ; `/webhooks` en 404
 - `internal/platform/` : technique, sans domaine ; `httpx` est l'unique traducteur d'erreurs typées en JSON
   `{"error":{"code","message"}}`
 - `internal/noyau/` : module noyau ; paquet public (ports `Sessions` et `Access`, `NewAccess`, `WithSession`,
-  `SessionFrom`), détails sous `internal/noyau/internal/access` (OIDC Google, tables `noyau.oauth_transactions` et
-  `noyau.sessions`, identifiants hachés, horloge injectée)
+  `SessionFrom` ; `Clients` (lecture, retirés compris), `Admin`, `NewClients`, `PersonalClientID()`), détails sous
+  `internal/noyau/internal/` : `access` (OIDC Google, tables `noyau.oauth_transactions` et `noyau.sessions`,
+  identifiants hachés, horloge injectée), `clients` (domaine pur, horloge et UUIDv7 injectés), `clientsdb` (pgx,
+  `noyau.clients`) et `admin` (HTTP `/api/admin/clients`)
 - `internal/platform/pgtest/` : base temporaire migrée pour les tests d'intégration (réservé aux tests)
 - `internal/archtest/` : test d'architecture (AD-1) ; noyau n'importe aucune brique, une brique aucune autre,
   platform aucun module, personne le `internal/` d'un autre module, seul `cmd` importe `httpapi`,
@@ -29,6 +32,8 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `Jenkinsfile` : pipeline (Jenkins de zoltar-infra, ADR-0002) ; aiguille vers `scripts/ci.sh`
 - `scripts/ci.sh` : étapes de CI (go, lint, db-tests, promotion, image, require, release), rejouables en local
 - `scripts/smoke.sh` : smoke test de l'image (local et CI)
+- `scripts/run-local.sh` : `make run`, api locale avec les variables de `.env` (jamais commité)
+- `bruno/` : collection Bruno des routes (format `.bru`), environnement `local`, session en variable secrète
 - `_bmad/`, `.claude/skills/bmad-*` : méthode BMAD v6.12.4 (ADR-0003), générés par l'installeur,
   personnalisation dans `_bmad/custom/` uniquement
 - `docs/bmad/` : livrables BMAD (brief, PRD, architecture, stories) ; les ADR font référence

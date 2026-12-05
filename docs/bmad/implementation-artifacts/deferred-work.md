@@ -24,3 +24,9 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-1-4-se-connecter-avec-google.md`
   summary: Épingler `curlimages/curl` par digest dans `scripts/smoke.sh` (`http`, `body` et désormais `headers`).
   evidence: La story 1.4 ajoute un troisième appel à `curlimages/curl:latest`, contraire à la règle « outils épinglés » de `CLAUDE.md`.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-5-declarer-et-retirer-des-clients.md`
+  summary: Ajouter à `internal/archtest` une règle AD-3 : un paquet de domaine (`internal/<module>/internal/clients`, puis `domain/`) n'importe ni `net/http`, ni `pgx`, ni `internal/platform`.
+  evidence: La story 1.5 crée le premier domaine pur ; sa pureté n'est garantie que par un commentaire, aucun test n'échouerait sur un import fautif.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-5-declarer-et-retirer-des-clients.md`
+  summary: Épingler `curlimages/curl` par digest dans `scripts/smoke.sh` (le helper `api()` s'y ajoute).
+  evidence: Toujours en `:latest`, contraire à la règle « outils épinglés » de `CLAUDE.md` ; déjà reporté en 1.3 et 1.4.

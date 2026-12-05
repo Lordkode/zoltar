@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin clients reactivate
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/admin/clients/{{clientId}}/reactivate
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.retired_at: isNull
+}
+
+docs {
+  Réactive le client déclaré (`clientId`). Rejouer sur un client actif ne change rien.
+}

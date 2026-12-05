@@ -1,0 +1,20 @@
+meta {
+  name: GET auth callback error sans transaction
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/auth/callback?error=access_denied
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 400
+  res.body.error.code: eq login_state_invalid
+}
+
+docs {
+  Un `error` sans transaction valide est refusé comme un `state` invalide : une page tierce ne peut pas annuler une connexion en cours.
+}
