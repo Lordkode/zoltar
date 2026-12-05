@@ -31,8 +31,12 @@ func (s *Service) Authenticate(r *http.Request) (email string, ok bool, err erro
 	if err != nil || !ok {
 		return "", false, err
 	}
-	// Adresse autorisée changée depuis la connexion : la session ne vaut plus.
+	// Adresse autorisée changée depuis la connexion : la session ne vaut plus,
+	// elle est supprimée pour ne pas revivre si l'adresse revient.
 	if !sameEmail(email, s.allowed) {
+		if err := s.deleteSession(r.Context(), idHash); err != nil {
+			return "", false, err
+		}
 		return "", false, nil
 	}
 	return email, true, nil
@@ -66,18 +70,29 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 // l'entrée, réussite ou non ; le cookie de transaction est toujours effacé.
 // Succès : session en base, cookie de session, 302 vers l'URL publique.
 func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
+	// Un seul budget pour tout le retour : chaque étape en tire son délai, et
+	// leur somme ne peut plus dépasser CallbackBudget.
+	ctx, cancel := context.WithTimeout(r.Context(), CallbackBudget)
+	defer cancel()
+	r = r.WithContext(ctx)
 	http.SetCookie(w, clearCookie(TransactionCookie))
 	email, err := s.callback(r)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), dbTimeout)
-	defer cancel()
+	// Budget épuisé par un fournisseur lent : ce n'est pas une panne de base.
+	if r.Context().Err() != nil {
+		s.log.Warn("connexion abandonnée : budget du retour épuisé")
+		s.fail(w, errProviderUnavailable)
+		return
+	}
+	dbCtx, dbCancel := context.WithTimeout(r.Context(), dbTimeout)
+	defer dbCancel()
 	now := s.now()
 	id := newID()
 	idHash, _ := hashID(id)
-	if err := s.insertSession(ctx, idHash, email, now); err != nil {
+	if err := s.insertSession(dbCtx, idHash, email, now); err != nil {
 		s.fail(w, errors.Join(errDatabase, err))
 		return
 	}
@@ -127,11 +142,8 @@ func (s *Service) callback(r *http.Request) (string, error) {
 		return "", errStateInvalid
 	}
 
-	// Échange et vérification sous un même délai, inférieur au WriteTimeout
-	// du serveur (15 s) : une session n'est jamais créée sans réponse.
-	ctx, cancel := context.WithTimeout(r.Context(), exchangeTimeout)
-	defer cancel()
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.client)
+	// Échange et vérification sous le budget du retour (CallbackBudget).
+	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, s.client)
 	tok, err := s.oauth.Exchange(ctx, code, oauth2.VerifierOption(t.verifier))
 	if err != nil {
 		s.log.Warn("échange du code en échec", "err", exchangeError(err))
