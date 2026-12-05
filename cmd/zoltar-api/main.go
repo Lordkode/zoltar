@@ -142,10 +142,19 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	// Port de session fermé : /api refuse tout jusqu'à la vraie session (story 1.4).
+	// Connexion Google et sessions en base (story 1.4). Aucun appel réseau
+	// ici : les points de terminaison de Google sont des constantes.
+	access := noyau.NewAccess(noyau.AccessConfig{
+		PublicURL:    cfg.PublicURL,
+		AllowedEmail: cfg.AllowedEmail,
+		ClientID:     cfg.LoginClientID,
+		ClientSecret: cfg.LoginClientSecret,
+		Provider:     googleProvider,
+	}, pool, time.Now, log)
+
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
-		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, noyau.ClosedSessions{}, log),
+		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, access, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -176,6 +185,16 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("arrêté proprement")
 	return nil
+}
+
+// googleProvider décrit Google comme fournisseur OIDC, sans découverte
+// (https://accounts.google.com/.well-known/openid-configuration). go-oidc
+// accepte aussi l'émetteur « accounts.google.com » que Google emploie parfois.
+var googleProvider = noyau.Provider{ //nolint:gosec // G101 : URL publiques, aucun secret
+	Issuer:   "https://accounts.google.com",
+	AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
+	TokenURL: "https://oauth2.googleapis.com/token",
+	JWKSURL:  "https://www.googleapis.com/oauth2/v3/certs",
 }
 
 // schemaReader branche la lecture de version du paquet migrations sur le pool

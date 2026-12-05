@@ -41,6 +41,8 @@ func TestWriteErrorTyped(t *testing.T) {
 		{Forbidden("csrf_header_missing", "en-tête requis"), http.StatusForbidden},
 		{Conflict("personal_context_immutable", "contexte perso"), http.StatusConflict},
 		{Unavailable("schema_incompatible", "schéma trop ancien"), http.StatusServiceUnavailable},
+		{BadRequest("login_state_invalid", "state invalide"), http.StatusBadRequest},
+		{BadGateway("login_provider_unavailable", "fournisseur injoignable"), http.StatusBadGateway},
 	} {
 		code, body, logs := write(t, tc.err)
 		if code != tc.want || body["error"]["code"] != tc.err.Code || body["error"]["message"] != tc.err.Message {

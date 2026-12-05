@@ -7,14 +7,18 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `cmd/zoltar-api/` : point d'entrée ; sous-commandes `serve` (par défaut), `healthcheck` (HEALTHCHECK Docker)
   et `migrate` (lancée par le déploiement, PG* seules),
   toute autre rejetée avec le code 2 avant lecture de la configuration (ADR-0006)
-- `internal/config/` : variables d'environnement, fail-fast
-- `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`, `/api/`) ; `/readyz` et `/api` en 503
-  `schema_incompatible` sous `migrations.MinSchemaVersion` ; `/api` fermée par défaut (schéma → session → anti-CSRF
-  `X-Zoltar-Request: 1` sur les écritures), `/webhooks` en 404
+- `internal/config/` : variables d'environnement, fail-fast ; `serve` exige aussi `ZOLTAR_PUBLIC_URL`,
+  `ZOLTAR_ALLOWED_EMAIL`, `ZOLTAR_LOGIN_OAUTH_CLIENT_ID`, `ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET`
+- `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`, `/auth/login`, `/auth/callback`, `/api/`) ;
+  `/readyz`, `/auth` et `/api` en 503 `schema_incompatible` sous `migrations.MinSchemaVersion` ; `/api` fermée par
+  défaut (schéma → session → anti-CSRF `X-Zoltar-Request: 1` sur les écritures), session dans le contexte,
+  `GET /api/me` et `POST /api/logout` ; `/webhooks` en 404
 - `internal/platform/` : technique, sans domaine ; `httpx` est l'unique traducteur d'erreurs typées en JSON
   `{"error":{"code","message"}}`
-- `internal/noyau/` : module noyau ; paquet public (port de session `Sessions`, `ClosedSessions` qui refuse tout
-  jusqu'à la story 1.4), détails sous `internal/noyau/internal/`
+- `internal/noyau/` : module noyau ; paquet public (ports `Sessions` et `Access`, `NewAccess`, `WithSession`,
+  `SessionFrom`), détails sous `internal/noyau/internal/access` (OIDC Google, tables `noyau.oauth_transactions` et
+  `noyau.sessions`, identifiants hachés, horloge injectée)
+- `internal/platform/pgtest/` : base temporaire migrée pour les tests d'intégration (réservé aux tests)
 - `internal/archtest/` : test d'architecture (AD-1) ; noyau n'importe aucune brique, une brique aucune autre,
   platform aucun module, personne le `internal/` d'un autre module, seul `cmd` importe `httpapi`,
   config et buildinfo aucun paquet de `internal/` ; tests compris ; fixtures dans `testdata/`
