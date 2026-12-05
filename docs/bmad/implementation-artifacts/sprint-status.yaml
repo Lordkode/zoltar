@@ -1,0 +1,122 @@
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created, ready for development
+#   - in-progress: Developer actively working on implementation
+#   - review: Implementation complete, ready for review
+#   - done: Story completed
+
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+# - Retrospective appends its action items to action_items; the status view surfaces open ones
+
+# RÉSERVES DU CONTRÔLE DE PRÉPARATION (CONCERNS, 2026-12-05) :
+# ============================================================
+# - 6.2 à 6.8 : pas de critères d'acceptation ; à détailler à partir des pages Claude Design
+#   avant tout passage en ready-for-dev.
+# - Écarts entre documents corrigés par des stories : NFR-4 (1.1), état « à venir » (3.3),
+#   topic_handled_withdrawn dans AD-4 (5.1), port ClientEraser dans AD-23 (10.1).
+# - Questions ouvertes : Q4 bloque 10.1 ; Q1 touche 9.1 ; Q3 couverte par une hypothèse (4.1) ;
+#   R1 à vérifier avant chaque connecteur des epics 7 à 9.
+# - Prérequis zoltar-infra avant déploiement : 1.2, 1.4, 2.1, 2.5 et la tranche fine en prod
+#   (voir « Prérequis zoltar-infra » dans epics.md).
+generated: 12-05-2026 03:50
+last_updated: 12-05-2026 03:51
+project: zoltar
+project_key: NOKEY
+tracking_system: file-system
+story_location: docs/bmad/implementation-artifacts
+development_status:
+  epic-1: backlog
+  1-1-sous-commandes-explicites-et-contrat-d-exécution-étendu: backlog
+  1-2-migrations-de-schéma-hors-du-démarrage: backlog
+  1-3-modules-et-api-fermée-par-défaut: backlog
+  1-4-se-connecter-avec-google: backlog
+  1-5-déclarer-et-retirer-des-clients: backlog
+  1-6-interrupteur-de-module-et-flags-de-livraison: backlog
+  epic-1-retrospective: optional
+
+  epic-2: backlog
+  2-1-connecter-mon-agenda-google: backlog
+  2-2-connecteur-google-et-photo-des-calls: backlog
+  2-3-synchroniser-mon-agenda-à-la-demande: backlog
+  2-4-déclarer-des-jours-non-travaillés: backlog
+  2-5-synchronisation-planifiée-avant-5-h: backlog
+  2-6-voir-l-état-de-mes-sources: backlog
+  2-7-voir-mes-calls-du-jour: backlog
+  epic-2-retrospective: optional
+
+  epic-3: backlog
+  3-1-créer-un-sujet-manuel: backlog
+  3-2-écarter-un-sujet-manuel: backlog
+  3-3-voir-les-sujets-en-attente-de-chaque-client: backlog
+  3-4-reconstruire-les-projections: backlog
+  epic-3-retrospective: optional
+
+  epic-4: backlog
+  4-1-régler-ma-journée-type: backlog
+  4-2-moteur-de-plan-déterministe: backlog
+  4-3-ouvrir-la-proposition-du-jour: backlog
+  4-4-ajuster-et-valider-mon-plan: backlog
+  4-5-voir-les-changements-et-rouvrir-mon-plan: backlog
+  epic-4-retrospective: optional
+
+  epic-5: backlog
+  5-1-marquer-les-sujets-traités: backlog
+  5-2-signaler-un-retard-découvert-et-ajouter-des-imprévus: backlog
+  5-3-clôturer-la-journée: backlog
+  5-4-imposer-la-clôture-des-journées-oubliées: backlog
+  5-5-consulter-le-journal: backlog
+  5-6-mesurer-mon-usage: backlog
+  epic-5-retrospective: optional
+
+  epic-6: backlog
+  6-1-socle-du-front-embarqué: backlog
+  6-2-écran-de-connexion-et-de-déconnexion: backlog
+  6-3-écran-d-administration: backlog
+  6-4-cockpit-du-matin: backlog
+  6-5-sujets-par-client-et-synchro-à-la-demande: backlog
+  6-6-bilan-du-soir: backlog
+  6-7-journal-et-mesures: backlog
+  6-8-réglages-et-jours-non-travaillés: backlog
+  epic-6-retrospective: optional
+
+  epic-7: backlog
+  7-1-agenda-google-d-un-client: backlog
+  7-2-agenda-microsoft-365: backlog
+  7-3-agenda-ics-publié: backlog
+  epic-7-retrospective: optional
+
+  epic-8: backlog
+  8-1-connecteur-jira: backlog
+  8-2-les-tickets-deviennent-des-sujets: backlog
+  8-3-connecteur-linear: backlog
+  epic-8-retrospective: optional
+
+  epic-9: backlog
+  9-1-connecteur-slack: backlog
+  9-2-les-messages-slack-deviennent-des-sujets: backlog
+  epic-9-retrospective: optional
+
+  epic-10: backlog
+  10-1-effacer-définitivement-un-client: backlog
+  epic-10-retrospective: optional
