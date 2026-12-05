@@ -557,9 +557,9 @@ sequenceDiagram
 
 | ADR | Objet |
 | --- | --- |
-| zoltar ADR-0005 | Contrat d'exécution étendu : sous-commandes et rejet des inconnues, variables par sous-commande, `migrate` au déploiement, plage de schémas, signal de surveillance et exception à NFR-4. Amende ADR-0001. |
-| zoltar ADR-0006 | Build du front embarqué : étape Node, paquet `web`, `ci.sh web`, `db-tests`. Amende ADR-0001 et ADR-0002 ; mise à jour du `CLAUDE.md`. |
-| zoltar ADR-0007 | Event sourcing pour la brique 1 (Q5) : périmètre, agrégats, projections synchrones. Une seconde ADR conclura le pari (SM-5). |
+| zoltar, à numéroter | Contrat d'exécution étendu : sous-commandes et rejet des inconnues, variables par sous-commande, `migrate` au déploiement, plage de schémas, signal de surveillance et exception à NFR-4. Amende ADR-0001. |
+| zoltar, à numéroter | Build du front embarqué : étape Node, paquet `web`, `ci.sh web`, `db-tests`. Amende ADR-0001 et ADR-0002 ; mise à jour du `CLAUDE.md`. |
+| zoltar ADR-0005 (écrite) | Event sourcing pour la brique 1 (Q5) : périmètre, agrégats, projections synchrones. Une seconde ADR conclura le pari (SM-5). |
 | zoltar-infra | Prod en `tailnet-only` et retrait du routeur `hooks.staging`. |
 | zoltar-infra | Service de tâches (`migrate`, `sync`), réseau de sortie, étape `migrate` dans `deploy.yml`, sauvegarde. |
 
