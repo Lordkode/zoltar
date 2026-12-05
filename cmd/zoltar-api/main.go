@@ -36,6 +36,7 @@ import (
 	"github.com/Lordkode/zoltar/internal/buildinfo"
 	"github.com/Lordkode/zoltar/internal/config"
 	"github.com/Lordkode/zoltar/internal/httpapi"
+	"github.com/Lordkode/zoltar/internal/noyau"
 	"github.com/Lordkode/zoltar/migrations"
 )
 
@@ -141,9 +142,10 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	// Port de session fermé : /api refuse tout jusqu'à la vraie session (story 1.4).
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
-		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, log),
+		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, noyau.ClosedSessions{}, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

@@ -8,8 +8,13 @@ Pour l'instant, une api minimale en Go : `zoltar-api`, qui sert de squelette pou
 |---|---|
 | `GET /healthz` | le processus répond (HEALTHCHECK Docker), sans toucher la base |
 | `GET /readyz` | Postgres est joignable et son schéma assez récent (200 ; sinon 503, `schema_incompatible` si le schéma est trop ancien) |
-| `/api/...` | 503 `schema_incompatible` tant que le schéma est trop ancien ; aucune route pour l'instant |
+| `/api/...` | fermée par défaut, dans cet ordre : 503 `schema_incompatible` si le schéma est trop ancien, 401 `unauthenticated` sans session, 403 `csrf_header_missing` pour une écriture (toute méthode hors GET, HEAD, OPTIONS) sans `X-Zoltar-Request: 1` ; aucune route pour l'instant (404 `not_found`). Aucune session n'est possible avant la connexion Google (story 1.4) |
+| `/webhooks...` | 404 `not_found` : Zoltar ne reçoit rien de l'extérieur |
 | `GET /version` | environnement, hash d'arbre Git et commit de l'image |
+
+Sous `/api/...` et `/webhooks...`, toute erreur a la forme `{"error":{"code":"…","message":"…"}}` (code stable, message en français), produite uniquement par `internal/platform/httpx` ; une erreur non typée devient 500 `internal`, son détail ne va que dans le journal. Ailleurs (par exemple `/webhooksx` ou `POST /healthz`), les 404 et 405 du routeur standard restent en texte brut.
+
+Le code suit un monolithe modulaire (AD-1) : `internal/platform` (technique, sans domaine), puis les modules `internal/noyau` et ses briques, chacun avec ses détails sous `internal/<module>/internal/`. Les imports vont dans un seul sens : brique → noyau → platform → config, buildinfo ; `internal/httpapi` assemble les routes au-dessus des modules, et seul `cmd/zoltar-api`, racine de composition, l'importe. Une brique n'importe aucune autre brique. `internal/archtest` vérifie ces règles.
 
 ## Développement
 Prérequis : Go (la version de `go.mod` est téléchargée automatiquement) et Docker.

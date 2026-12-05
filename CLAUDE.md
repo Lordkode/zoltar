@@ -9,7 +9,15 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
   toute autre rejetée avec le code 2 avant lecture de la configuration (ADR-0006)
 - `internal/config/` : variables d'environnement, fail-fast
 - `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`, `/api/`) ; `/readyz` et `/api` en 503
-  `schema_incompatible` sous `migrations.MinSchemaVersion`
+  `schema_incompatible` sous `migrations.MinSchemaVersion` ; `/api` fermée par défaut (schéma → session → anti-CSRF
+  `X-Zoltar-Request: 1` sur les écritures), `/webhooks` en 404
+- `internal/platform/` : technique, sans domaine ; `httpx` est l'unique traducteur d'erreurs typées en JSON
+  `{"error":{"code","message"}}`
+- `internal/noyau/` : module noyau ; paquet public (port de session `Sessions`, `ClosedSessions` qui refuse tout
+  jusqu'à la story 1.4), détails sous `internal/noyau/internal/`
+- `internal/archtest/` : test d'architecture (AD-1) ; noyau n'importe aucune brique, une brique aucune autre,
+  platform aucun module, personne le `internal/` d'un autre module, seul `cmd` importe `httpapi`,
+  config et buildinfo aucun paquet de `internal/` ; tests compris ; fixtures dans `testdata/`
 - `migrations/` : SQL embarqué `NNNN_nom.sql` (séquence unique, expand/contract), `MinSchemaVersion`,
   `Apply` (seule `migrate` l'appelle), `Version` ; tests d'intégration sous `//go:build integration`
 - `internal/buildinfo/` : hash d'arbre et commit, injectés par `-ldflags`
