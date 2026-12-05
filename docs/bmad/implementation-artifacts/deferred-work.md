@@ -51,3 +51,6 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-robustesse-connexion-session.md`
   summary: Mentionner la constante publique `noyau.LoginBudget` dans la description du paquet `internal/noyau/` de `CLAUDE.md`.
   evidence: `CLAUDE.md` liste ce qu'expose le paquet public du noyau ; modification réservée à l'humain (règle de revue : pas d'édition de CLAUDE.md par un correctif).
+- source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-noms-de-brique-reserves.md`
+  summary: Citer `noyau.ReservedBrickNames()`, `httpapi.CoreAPIPrefixes()` et la table `coreRoutes` dans `CLAUDE.md` (avec `noyau.LoginBudget`, déjà reporté).
+  evidence: `CLAUDE.md` liste les exports du noyau et le rôle de `httpapi` ; modification réservée à l'humain.

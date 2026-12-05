@@ -71,6 +71,13 @@ type SwitchesService struct {
 	http *admin.Switches
 }
 
+// ReservedBrickNames renvoie, triés, les noms qu'aucune brique ne peut prendre
+// parce que /api/<nom> appartient ou appartiendra au noyau (sync et noyau
+// n'ont pas encore de route). NewSwitches refuse une brique qui en porte un.
+func ReservedBrickNames() []string {
+	return switches.Reserved()
+}
+
 // NewSwitches construit les interrupteurs et les flags à partir du registre :
 // les briques déclarées par cmd, avec leurs flags, et les flags du noyau.
 // Seuls ces noms existent pour l'api ; un nom invalide ou en double est une

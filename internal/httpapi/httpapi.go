@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Lordkode/zoltar/internal/buildinfo"
@@ -56,13 +58,8 @@ type Brick struct {
 //     mais derrière le contrôle de schéma (503 schema_incompatible).
 //   - /api/...     : fermée par défaut, dans cet ordre (NFR-1) : schéma trop
 //     ancien (503 schema_incompatible), pas de session (401 unauthenticated),
-//     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Routes :
-//     GET /api/me, POST /api/logout, GET /api/flags, GET et POST
-//     /api/admin/clients, POST /api/admin/clients/{id}/retire et
-//     …/reactivate, GET /api/admin/modules, POST
-//     /api/admin/modules/{module}/enable et …/disable, GET /api/admin/flags,
-//     POST /api/admin/flags/{name}/enable et …/disable ; toute autre :
-//     404 not_found.
+//     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Routes du
+//     noyau : la table coreRoutes ; toute autre : 404 not_found.
 //   - /api/<brique>/... : après la chaîne /api, 503 module_disabled si la
 //     brique est éteinte (503 database_unavailable si l'interrupteur est
 //     illisible), puis les routes de la brique. Tout le reste de /api est
@@ -107,19 +104,9 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 		httpx.WriteError(w, log, errNotFound)
 	})
 	routes := http.NewServeMux()
-	routes.HandleFunc("GET /api/me", access.Me)
-	routes.HandleFunc("POST /api/logout", access.Logout)
-	routes.HandleFunc("GET /api/admin/clients", admin.ListClients)
-	routes.HandleFunc("POST /api/admin/clients", admin.DeclareClient)
-	routes.HandleFunc("POST /api/admin/clients/{id}/retire", admin.RetireClient)
-	routes.HandleFunc("POST /api/admin/clients/{id}/reactivate", admin.ReactivateClient)
-	routes.HandleFunc("GET /api/admin/modules", admin.ListModules)
-	routes.HandleFunc("POST /api/admin/modules/{module}/enable", admin.EnableModule)
-	routes.HandleFunc("POST /api/admin/modules/{module}/disable", admin.DisableModule)
-	routes.HandleFunc("GET /api/admin/flags", admin.ListFlags)
-	routes.HandleFunc("POST /api/admin/flags/{name}/enable", admin.EnableFlag)
-	routes.HandleFunc("POST /api/admin/flags/{name}/disable", admin.DisableFlag)
-	routes.HandleFunc("GET /api/flags", admin.FrontFlags)
+	for _, c := range coreRoutes {
+		routes.HandleFunc(c.method+" "+c.path, c.handler(access, admin))
+	}
 	for _, b := range bricks {
 		h := moduleGate(modules, b.Name, log, b.Routes)
 		routes.Handle("/api/"+b.Name, h)
@@ -135,6 +122,46 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 	mux.Handle("/webhooks/", notFound)
 
 	return mux
+}
+
+// coreRoute est une route du noyau sous /api. handler choisit la méthode à
+// appeler : la table se lit sans instance, ce qui permet d'en déduire les
+// préfixes (CoreAPIPrefixes).
+type coreRoute struct {
+	method, path string
+	handler      func(noyau.Access, noyau.Admin) http.HandlerFunc
+}
+
+// coreRoutes est la seule liste des routes du noyau sous /api : NewHandler
+// les monte, CoreAPIPrefixes en tire les noms que les briques ne peuvent pas
+// prendre.
+var coreRoutes = []coreRoute{
+	{"GET", "/api/me", func(a noyau.Access, _ noyau.Admin) http.HandlerFunc { return a.Me }},
+	{"POST", "/api/logout", func(a noyau.Access, _ noyau.Admin) http.HandlerFunc { return a.Logout }},
+	{"GET", "/api/admin/clients", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ListClients }},
+	{"POST", "/api/admin/clients", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DeclareClient }},
+	{"POST", "/api/admin/clients/{id}/retire", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.RetireClient }},
+	{"POST", "/api/admin/clients/{id}/reactivate", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ReactivateClient }},
+	{"GET", "/api/admin/modules", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ListModules }},
+	{"POST", "/api/admin/modules/{module}/enable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.EnableModule }},
+	{"POST", "/api/admin/modules/{module}/disable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DisableModule }},
+	{"GET", "/api/admin/flags", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ListFlags }},
+	{"POST", "/api/admin/flags/{name}/enable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.EnableFlag }},
+	{"POST", "/api/admin/flags/{name}/disable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DisableFlag }},
+	{"GET", "/api/flags", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.FrontFlags }},
+}
+
+// CoreAPIPrefixes renvoie, triés et sans doublon, les premiers segments des
+// routes du noyau sous /api (me, logout, admin, flags) : une brique montée
+// sous l'un d'eux masquerait une route du noyau.
+func CoreAPIPrefixes() []string {
+	var out []string
+	for _, c := range coreRoutes {
+		seg, _, _ := strings.Cut(strings.TrimPrefix(c.path, "/api/"), "/")
+		out = append(out, seg)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // SchemaCheckTimeout borne le contrôle du schéma qui précède le parcours de
