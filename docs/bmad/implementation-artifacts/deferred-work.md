@@ -30,3 +30,9 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-1-5-declarer-et-retirer-des-clients.md`
   summary: Épingler `curlimages/curl` par digest dans `scripts/smoke.sh` (le helper `api()` s'y ajoute).
   evidence: Toujours en `:latest`, contraire à la règle « outils épinglés » de `CLAUDE.md` ; déjà reporté en 1.3 et 1.4.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-6-interrupteur-de-module-et-flags.md`
+  summary: Revoir le verrou du cache des interrupteurs et flags (`switches.read`) : verrou par table ou `singleflight`, attente qui respecte le contexte, amortissement en panne ; ajouter alors un test d'entrelacement lecture/basculement.
+  evidence: Le verrou est tenu pendant la lecture en base et ignore le contexte ; sans effet à un utilisateur, à revoir avant toute charge réelle.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-6-interrupteur-de-module-et-flags.md`
+  summary: Décider avec la SPA (epic 6) comment le front apprend qu'une brique est éteinte (`GET /api/flags` n'expose que les flags).
+  evidence: Sans cette information, la navigation proposerait des écrans qui répondent 503 `module_disabled`.
