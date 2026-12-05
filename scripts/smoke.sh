@@ -6,9 +6,13 @@
 #   2. migrate sans variable PG* : code 1, toutes les variables citées
 #   3. le conteneur devient "healthy" (HEALTHCHECK distroless) sur une base vide :
 #      /healthz 200, mais /readyz et /api 503 schema_incompatible
+#   3bis. serve sans ZOLTAR_ALLOWED_EMAIL : code 1, variable citée, aucun secret
+#      dans le message
 #   4. migrate (conteneur éphémère, PG* seules) : /readyz passe à 200 sans
 #      redémarrer l'api ; /api reste fermée (GET et POST 401 unauthenticated,
-#      aucune session avant la story 1.4) et /webhooks répond 404 ;
+#      /api/me 401) et /webhooks répond 404 ; /auth/login redirige vers Google
+#      (PKCE S256) avec un cookie de transaction HttpOnly, Secure, SameSite=Lax ;
+#      /auth/callback sans cookie : 400 login_state_invalid ;
 #      un second migrate ne fait rien (code 0)
 #      base plus récente (rollback) : migrate avertit, code 0
 #   5. /version expose le tree hash
@@ -33,6 +37,17 @@ fail() { printf 'ÉCHEC : %s\n' "$*" >&2; docker logs "$ID-api" 2>&1 | tail -20 
 # Méthode facultative en second argument (GET par défaut).
 http() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -w '%{http_code}' -X "${2:-GET}" "http://$ID-api:8080$1"; }
 body() { docker run --rm --network "$ID" curlimages/curl:latest -s -X "${2:-GET}" "http://$ID-api:8080$1"; }
+headers() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -D - "http://$ID-api:8080$1"; }
+
+# Variables de serve. Les valeurs de connexion sont factices : aucun appel à
+# Google n'a lieu dans le smoke test.
+SMOKE_CLIENT_SECRET="smoke-client-secret"
+# ZOLTAR_ALLOWED_EMAIL est ajoutée au démarrage, pour vérifier d'abord son absence.
+API_ENV=(-e ZOLTAR_ENV=local -e ZOLTAR_API_PORT=8080
+  -e PGHOST="$ID-db" -e PGPORT=5432 -e PGDATABASE=zoltar -e PGUSER=zoltar -e PGPASSWORD=smoke
+  -e ZOLTAR_PUBLIC_URL=https://zoltar.smoke.example
+  -e ZOLTAR_LOGIN_OAUTH_CLIENT_ID=smoke-client-id
+  -e ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET="$SMOKE_CLIENT_SECRET")
 
 wait_health() {
   for _ in $(seq 1 30); do
@@ -78,9 +93,16 @@ docker run -d --name "$ID-db" --network "$ID" \
   --health-cmd 'pg_isready -h 127.0.0.1 -U zoltar -d zoltar' --health-interval 1s \
   "$POSTGRES_IMAGE" >/dev/null
 wait_health "$ID-db"
+# serve exige les variables de connexion : toutes les manquantes citées, aucun secret.
+code=0
+out="$(docker run --rm --network "$ID" --no-healthcheck "${API_ENV[@]}" "$IMAGE" serve 2>&1)" || code=$?
+[[ "$code" == 1 ]] || fail "serve sans ZOLTAR_ALLOWED_EMAIL : code $code, 1 attendu"
+grep -q 'ZOLTAR_ALLOWED_EMAIL requis' <<<"$out" || fail "serve sans ZOLTAR_ALLOWED_EMAIL : variable non citée : $out"
+grep -q "$SMOKE_CLIENT_SECRET" <<<"$out" && fail "serve : le secret du client figure dans le journal"
+echo "ok  serve sans ZOLTAR_ALLOWED_EMAIL : code 1, variable citée"
+
 docker run -d --name "$ID-api" --network "$ID" --memory 256m \
-  -e ZOLTAR_ENV=local -e ZOLTAR_API_PORT=8080 \
-  -e PGHOST="$ID-db" -e PGPORT=5432 -e PGDATABASE=zoltar -e PGUSER=zoltar -e PGPASSWORD=smoke \
+  "${API_ENV[@]}" -e ZOLTAR_ALLOWED_EMAIL=moi@smoke.example \
   "$IMAGE" >/dev/null
 wait_health "$ID-api"
 echo "ok  conteneur healthy sur base vide"
@@ -88,6 +110,7 @@ echo "ok  conteneur healthy sur base vide"
 [[ "$(http /healthz)" == 200 ]] || fail "/healthz"
 [[ "$(http /readyz)" == 503 ]] || fail "/readyz devrait renvoyer 503 sur base vide"
 grep -q '"code":"schema_incompatible"' <<<"$(body /readyz)" || fail "/readyz sans schema_incompatible"
+[[ "$(http /auth/login)" == 503 ]] || fail "/auth/login devrait renvoyer 503 sur base vide"
 [[ "$(http /api/x)" == 503 ]] || fail "/api devrait renvoyer 503 sur base vide"
 grep -q '"code":"schema_incompatible"' <<<"$(body /api/x)" || fail "/api sans schema_incompatible"
 echo "ok  base vide : healthz 200, readyz et api 503 schema_incompatible"
@@ -103,7 +126,7 @@ grep -q 'migrations appliquées' <<<"$out" || fail "migrate : rien d'appliqué s
 [[ "$(http /readyz)" == 200 ]] || fail "/readyz après migrate, sans redémarrage"
 echo "ok  migrate : readyz 200 sans redémarrer l'api"
 
-# API fermée par défaut : aucune session n'existe avant la story 1.4.
+# API fermée par défaut : sans session, tout est refusé.
 for method in GET POST; do
   [[ "$(http /api/x "$method")" == 401 ]] || fail "$method /api/x après migrate : 401 attendu"
   grep -q '"code":"unauthenticated"' <<<"$(body /api/x "$method")" || fail "$method /api/x sans unauthenticated"
@@ -112,7 +135,30 @@ for method in GET POST; do
   [[ "$(http /webhooks "$method")" == 404 ]] || fail "$method /webhooks : 404 attendu"
   grep -q '"code":"not_found"' <<<"$(body /webhooks/x "$method")" || fail "$method /webhooks/x sans not_found"
 done
-echo "ok  api fermée : GET et POST /api/x 401 unauthenticated, /webhooks 404"
+[[ "$(http /api/me)" == 401 ]] || fail "/api/me sans session : 401 attendu"
+grep -q '"code":"unauthenticated"' <<<"$(body /api/me)" || fail "/api/me sans unauthenticated"
+echo "ok  api fermée : GET et POST /api/x et /api/me 401 unauthenticated, /webhooks 404"
+
+# Lancement de la connexion : redirection PKCE vers Google, cookie de transaction.
+hdrs="$(headers /auth/login | tr -d '\r')"
+grep -q '^HTTP/[0-9.]* 302' <<<"$hdrs" || fail "/auth/login : 302 attendu : $hdrs"
+location="$(grep -i '^location: ' <<<"$hdrs" | cut -d' ' -f2-)"
+[[ "$location" == https://accounts.google.com/* ]] || fail "/auth/login : redirection vers $location"
+for param in code_challenge_method=S256 code_challenge= state= nonce= client_id=smoke-client-id \
+  redirect_uri=https%3A%2F%2Fzoltar.smoke.example%2Fauth%2Fcallback; do
+  grep -q "$param" <<<"$location" || fail "/auth/login : $param absent de $location"
+done
+cookie="$(grep -i '^set-cookie: __Host-zoltar_login=' <<<"$hdrs")" || fail "/auth/login : cookie de transaction absent"
+for attr in HttpOnly Secure SameSite=Lax 'Path=/' Max-Age=600; do
+  grep -q "$attr" <<<"$cookie" || fail "/auth/login : cookie sans $attr : $cookie"
+done
+grep -qi 'domain=' <<<"$cookie" && fail "/auth/login : le cookie ne doit pas porter de Domain"
+echo "ok  /auth/login : 302 vers Google (PKCE S256), cookie HttpOnly; Secure; SameSite=Lax"
+
+[[ "$(http '/auth/callback?state=x&code=y')" == 400 ]] || fail "/auth/callback sans cookie : 400 attendu"
+grep -q '"code":"login_state_invalid"' <<<"$(body '/auth/callback?state=x&code=y')" ||
+  fail "/auth/callback sans cookie : login_state_invalid attendu"
+echo "ok  /auth/callback sans cookie : 400 login_state_invalid"
 
 out="$(migrate)" || fail "second migrate : $out"
 grep -q 'déjà à jour' <<<"$out" || fail "second migrate : « déjà à jour » attendu : $out"

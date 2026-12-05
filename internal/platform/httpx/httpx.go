@@ -26,6 +26,8 @@ const (
 	KindForbidden
 	KindConflict
 	KindUnavailable
+	KindBadRequest
+	KindBadGateway
 )
 
 var statusOf = map[Kind]int{
@@ -34,6 +36,8 @@ var statusOf = map[Kind]int{
 	KindForbidden:       http.StatusForbidden,
 	KindConflict:        http.StatusConflict,
 	KindUnavailable:     http.StatusServiceUnavailable,
+	KindBadRequest:      http.StatusBadRequest,
+	KindBadGateway:      http.StatusBadGateway,
 }
 
 // Error est une erreur typée : son code et son message sont renvoyés tels
@@ -62,6 +66,13 @@ func Conflict(code, message string) *Error { return &Error{KindConflict, code, m
 
 // Unavailable construit une erreur 503.
 func Unavailable(code, message string) *Error { return &Error{KindUnavailable, code, message} }
+
+// BadRequest construit une erreur 400.
+func BadRequest(code, message string) *Error { return &Error{KindBadRequest, code, message} }
+
+// BadGateway construit une erreur 502 : un service amont (fournisseur OIDC…)
+// a échoué.
+func BadGateway(code, message string) *Error { return &Error{KindBadGateway, code, message} }
 
 // Réponse d'une erreur non typée : rien de l'erreur d'origine n'en sort.
 const (

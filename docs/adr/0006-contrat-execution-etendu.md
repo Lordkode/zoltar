@@ -68,6 +68,14 @@ Elles suivent la règle de l'ADR-0001 : `ZOLTAR_*` et `PG*`, requises, sans vale
 | `serve` | le socle de l'ADR-0001 (`ZOLTAR_ENV`, `ZOLTAR_API_PORT`, `PG*`), plus `ZOLTAR_PUBLIC_URL`, `ZOLTAR_ALLOWED_EMAIL`, `ZOLTAR_LOGIN_OAUTH_CLIENT_ID`, `ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET`, `ZOLTAR_TOKEN_KEY`, puis `ZOLTAR_<FOURNISSEUR>_OAUTH_CLIENT_ID` et `ZOLTAR_<FOURNISSEUR>_OAUTH_CLIENT_SECRET` à partir de la release qui livre le connecteur |
 | `sync` | `ZOLTAR_ENV`, `PG*`, la clé et les clients OAuth des sources, `ZOLTAR_MONITOR_URL` |
 
+État de la mise en œuvre (à tenir à jour par chaque story qui introduit une variable) :
+- `healthcheck` (`ZOLTAR_API_PORT`) : story 1.1 ; `migrate` (`PG*`) : story 1.2.
+- `serve` lit, depuis la story 1.4, les quatre variables de la connexion Google, chacune par sa fonction `config.…From` ; toutes les manquantes sont citées d'un coup, sans jamais en citer la valeur :
+  - `ZOLTAR_PUBLIC_URL` : URL par laquelle le navigateur joint l'api, absolue, en `https` (`http` admis seulement sur `localhost` et `127.0.0.1`), sans chemin, requête ni fragment. L'URI de retour OIDC est `${ZOLTAR_PUBLIC_URL}/auth/callback` et doit être déclarée dans la console Google du client de connexion ;
+  - `ZOLTAR_ALLOWED_EMAIL` : la seule adresse admise (comparée sans tenir compte de la casse, `email_verified` exigé) ;
+  - `ZOLTAR_LOGIN_OAUTH_CLIENT_ID` et `ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET` : client OAuth **dédié à la connexion**, distinct des clients des sources.
+- `ZOLTAR_TOKEN_KEY` et les clients des sources arrivent avec l'epic 2 ; `sync` et `ZOLTAR_MONITOR_URL` avec leur story.
+
 Côté infra, les secrets (adresse autorisée, clients OAuth, clé de chiffrement, URL de surveillance `ZOLTAR_MONITOR_URL`, qui porte souvent un jeton) vont dans `secrets.sops.env`, jamais dans un `config.env` commité.
 
 ### Migrations au déploiement

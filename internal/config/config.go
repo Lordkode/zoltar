@@ -6,8 +6,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // Envs connus. "local" sert au développement sur le poste.
@@ -17,6 +20,12 @@ var knownEnvs = map[string]bool{"local": true, "staging": true, "prod": true}
 type Config struct {
 	Env  string // ZOLTAR_ENV
 	Port int    // ZOLTAR_API_PORT
+
+	// Connexion Google (story 1.4).
+	PublicURL         string // ZOLTAR_PUBLIC_URL, sans « / » final
+	AllowedEmail      string // ZOLTAR_ALLOWED_EMAIL
+	LoginClientID     string // ZOLTAR_LOGIN_OAUTH_CLIENT_ID
+	LoginClientSecret string // ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET
 }
 
 // requiredDBVars sont lues directement par pgx (variables libpq standard) ;
@@ -44,7 +53,86 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 
+	collect := func(v string, err error) string {
+		if err != nil {
+			errs = append(errs, err)
+		}
+		return v
+	}
+	cfg.PublicURL = collect(PublicURLFrom(getenv))
+	cfg.AllowedEmail = collect(AllowedEmailFrom(getenv))
+	cfg.LoginClientID = collect(LoginClientIDFrom(getenv))
+	cfg.LoginClientSecret = collect(LoginClientSecretFrom(getenv))
+
 	return cfg, errors.Join(errs...)
+}
+
+// PublicURLFrom lit ZOLTAR_PUBLIC_URL, l'URL par laquelle le navigateur joint
+// l'api : base de l'URI de retour OIDC et de la redirection après connexion.
+// Elle est absolue, sans chemin, requête ni fragment, en https (http n'est
+// admis que sur localhost et 127.0.0.1). Renvoyée sans « / » final.
+func PublicURLFrom(getenv func(string) string) (string, error) {
+	const name = "ZOLTAR_PUBLIC_URL"
+	raw := getenv(name)
+	if raw == "" {
+		return "", errors.New(name + " requis")
+	}
+	invalid := func(why string) (string, error) {
+		return "", fmt.Errorf("%s=%q invalide : %s", name, raw, why)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return invalid("URL illisible")
+	}
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"):
+	default:
+		return invalid("https attendu (http seulement sur localhost ou 127.0.0.1)")
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return invalid("hôte absent")
+	}
+	if u.User != nil || u.Opaque != "" || (u.Path != "" && u.Path != "/") ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.HasSuffix(raw, "#") {
+		return invalid("ni identifiants, ni chemin, ni requête, ni fragment")
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// AllowedEmailFrom lit ZOLTAR_ALLOWED_EMAIL, la seule adresse Google admise à
+// se connecter. Sa valeur n'apparaît jamais dans un message d'erreur.
+func AllowedEmailFrom(getenv func(string) string) (string, error) {
+	const name = "ZOLTAR_ALLOWED_EMAIL"
+	v := getenv(name)
+	if v == "" {
+		return "", errors.New(name + " requis")
+	}
+	// Adresse nue : ni nom affiché, ni chevrons, ni espaces autour.
+	if addr, err := mail.ParseAddress(v); err != nil || addr.Name != "" || addr.Address != v {
+		return "", errors.New(name + " invalide : adresse e-mail nue attendue, sans nom ni chevrons")
+	}
+	return v, nil
+}
+
+// LoginClientIDFrom lit ZOLTAR_LOGIN_OAUTH_CLIENT_ID, le client OAuth dédié à
+// la connexion.
+func LoginClientIDFrom(getenv func(string) string) (string, error) {
+	return requiredSecret(getenv, "ZOLTAR_LOGIN_OAUTH_CLIENT_ID")
+}
+
+// LoginClientSecretFrom lit ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET.
+func LoginClientSecretFrom(getenv func(string) string) (string, error) {
+	return requiredSecret(getenv, "ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET")
+}
+
+// requiredSecret lit une variable requise dont la valeur n'est jamais citée.
+func requiredSecret(getenv func(string) string, name string) (string, error) {
+	v := getenv(name)
+	if v == "" {
+		return "", errors.New(name + " requis")
+	}
+	return v, nil
 }
 
 // DBFrom vérifie la présence des variables PG* ; c'est toute la configuration

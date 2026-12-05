@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Lordkode/zoltar/internal/noyau"
+	"github.com/Lordkode/zoltar/internal/platform/httpx"
 )
 
 type fakeDB struct{ err error }
@@ -30,26 +31,53 @@ func (f *fakeSchema) SchemaVersion(context.Context) (int, error) {
 	return f.version, f.err
 }
 
-// fakeSessions accepte ou refuse toute requête, ou tombe en panne, et
-// compte les lectures.
+// fakeSessions est un faux accès du noyau : il accepte ou refuse toute
+// requête, ou tombe en panne, et compte les lectures. Ses handlers répondent
+// un JSON qui les identifie ; Me renvoie la session lue dans le contexte.
 type fakeSessions struct {
 	ok          bool
 	err         error
 	reads       int
 	hasDeadline bool // la requête reçue portait une échéance
+	calls       []string
 }
 
-func (f *fakeSessions) Authenticate(r *http.Request) (bool, error) {
+const fakeEmail = "moi@example.com"
+
+func (f *fakeSessions) Authenticate(r *http.Request) (noyau.Session, bool, error) {
 	f.reads++
 	_, f.hasDeadline = r.Context().Deadline()
-	return f.ok, f.err
+	if !f.ok || f.err != nil {
+		return noyau.Session{}, false, f.err
+	}
+	return noyau.Session{Email: fakeEmail}, true, nil
+}
+
+func (f *fakeSessions) route(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		f.calls = append(f.calls, name)
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"route": name})
+	}
+}
+
+func (f *fakeSessions) Login(w http.ResponseWriter, r *http.Request)    { f.route("login")(w, r) }
+func (f *fakeSessions) Callback(w http.ResponseWriter, r *http.Request) { f.route("callback")(w, r) }
+func (f *fakeSessions) Logout(w http.ResponseWriter, r *http.Request)   { f.route("logout")(w, r) }
+func (f *fakeSessions) Me(w http.ResponseWriter, r *http.Request) {
+	f.calls = append(f.calls, "me")
+	s, ok := noyau.SessionFrom(r.Context())
+	if !ok {
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"route": "me", "email": ""})
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"route": "me", "email": s.Email})
 }
 
 const minSchema = 3
 
-// newHandler câble le port de session fermé, celui de serve jusqu'à la 1.4.
+// newHandler câble un accès qui refuse toute session.
 func newHandler(env string, db Pinger, schema SchemaReader) http.Handler {
-	return NewHandler(env, db, schema, minSchema, noyau.ClosedSessions{}, quiet)
+	return NewHandler(env, db, schema, minSchema, &fakeSessions{}, quiet)
 }
 
 func current() *fakeSchema { return &fakeSchema{version: minSchema} }
@@ -245,7 +273,7 @@ func request(t *testing.T, h http.Handler, method, path, csrf string) (int, stri
 // schéma → session → anti-CSRF → route.
 func TestClosedAPI(t *testing.T) {
 	const (
-		closed = iota // ClosedSessions, comme serve
+		closed = iota // aucune session
 		open          // session valide (faux port)
 		broken        // port de session en panne
 	)
@@ -274,12 +302,19 @@ func TestClosedAPI(t *testing.T) {
 		{"schéma ancien sans session", minSchema - 1, closed, "GET", "/api/x", "", http.StatusServiceUnavailable, "schema_incompatible"},
 		{"schéma ancien avec session", minSchema - 1, open, "POST", "/api/x", "1", http.StatusServiceUnavailable, "schema_incompatible"},
 		{"schéma ancien, session en panne", minSchema - 1, broken, "GET", "/api/x", "", http.StatusServiceUnavailable, "schema_incompatible"},
-		{"session en panne", minSchema, broken, "GET", "/api/x", "", http.StatusInternalServerError, "internal"},
+		{"session en panne", minSchema, broken, "GET", "/api/x", "", http.StatusServiceUnavailable, "database_unavailable"},
+		{"moi anonyme", minSchema, closed, "GET", "/api/me", "", http.StatusUnauthorized, "unauthenticated"},
+		{"moi, session en panne", minSchema, broken, "GET", "/api/me", "", http.StatusServiceUnavailable, "database_unavailable"},
+		{"déconnexion anonyme", minSchema, closed, "POST", "/api/logout", "1", http.StatusUnauthorized, "unauthenticated"},
+		{"déconnexion sans en-tête", minSchema, open, "POST", "/api/logout", "", http.StatusForbidden, "csrf_header_missing"},
+		{"déconnexion en GET", minSchema, open, "GET", "/api/logout", "", http.StatusNotFound, "not_found"},
+		{"moi en POST", minSchema, open, "POST", "/api/me", "1", http.StatusNotFound, "not_found"},
+		{"moi, schéma ancien", minSchema - 1, open, "GET", "/api/me", "", http.StatusServiceUnavailable, "schema_incompatible"},
 		{"racine /api anonyme", minSchema, closed, "GET", "/api", "", http.StatusUnauthorized, "unauthenticated"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var sessions noyau.Sessions = noyau.ClosedSessions{}
+			sessions := &fakeSessions{}
 			switch tt.session {
 			case open:
 				sessions = &fakeSessions{ok: true}
@@ -323,14 +358,15 @@ func TestClosedAPISchemaBeforeSession(t *testing.T) {
 	}
 }
 
-// Port de session en panne : 500 internal, message générique, détail dans le journal seulement.
+// Port de session en panne : 503 database_unavailable, message générique,
+// détail dans le journal seulement.
 func TestClosedAPISessionError(t *testing.T) {
 	var logs strings.Builder
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{err: errors.New("pg : connexion refusée")}, log)
 	code, errCode, msg := request(t, h, "GET", "/api/x", "")
-	if code != http.StatusInternalServerError || errCode != "internal" {
-		t.Fatalf("= %d %q, 500 internal attendu", code, errCode)
+	if code != http.StatusServiceUnavailable || errCode != "database_unavailable" {
+		t.Fatalf("= %d %q, 503 database_unavailable attendu", code, errCode)
 	}
 	if strings.Contains(msg, "pg") {
 		t.Fatalf("détail interne dans la réponse : %q", msg)
@@ -343,7 +379,7 @@ func TestClosedAPISessionError(t *testing.T) {
 // /webhooks n'existe pas : 404 au format d'erreur, quelle que soit la méthode,
 // même avec une session et l'en-tête.
 func TestWebhooksNotFound(t *testing.T) {
-	for _, sessions := range []noyau.Sessions{noyau.ClosedSessions{}, &fakeSessions{ok: true}} {
+	for _, sessions := range []*fakeSessions{{}, {ok: true}} {
 		h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, quiet)
 		for _, path := range []string{"/webhooks", "/webhooks/", "/webhooks/x", "/webhooks/google/calendar"} {
 			for _, method := range []string{"GET", "POST", "DELETE"} {
@@ -368,5 +404,55 @@ func TestPublicRoutesWithoutSession(t *testing.T) {
 	}
 	if sessions.reads != 0 {
 		t.Fatalf("session lue %d fois sur les routes publiques", sessions.reads)
+	}
+}
+
+// Les routes /api reçoivent la session dans le contexte ; les handlers du
+// noyau sont atteints une fois la chaîne passée.
+func TestAPIRoutesReceiveSession(t *testing.T) {
+	sessions := &fakeSessions{ok: true}
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, quiet)
+	code, body := do(t, h, "GET", "/api/me")
+	if code != http.StatusOK || body["route"] != "me" || body["email"] != fakeEmail {
+		t.Fatalf("GET /api/me = %d %v, 200 avec l'adresse de la session attendu", code, body)
+	}
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/logout", nil)
+	r.Header.Set("X-Zoltar-Request", "1")
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"logout"`) {
+		t.Fatalf("POST /api/logout = %d %q, handler du noyau attendu", rec.Code, rec.Body.String())
+	}
+}
+
+// Le parcours de connexion est public (aucune session lue) mais derrière le
+// contrôle de schéma.
+func TestAuthRoutes(t *testing.T) {
+	for _, path := range []string{"/auth/login", "/auth/callback"} {
+		sessions := &fakeSessions{}
+		h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, quiet)
+		code, body := do(t, h, "GET", path)
+		if code != http.StatusOK || body["route"] != strings.TrimPrefix(path, "/auth/") {
+			t.Errorf("GET %s = %d %v, handler du noyau attendu", path, code, body)
+		}
+		if sessions.reads != 0 {
+			t.Errorf("GET %s : session lue %d fois", path, sessions.reads)
+		}
+
+		sessions = &fakeSessions{}
+		h = NewHandler("staging", fakeDB{}, &fakeSchema{version: minSchema - 1}, minSchema, sessions, quiet)
+		if code, errCode, _ := request(t, h, "GET", path, ""); code != http.StatusServiceUnavailable || errCode != "schema_incompatible" {
+			t.Errorf("GET %s sur schéma ancien = %d %q, 503 schema_incompatible attendu", path, code, errCode)
+		}
+		if len(sessions.calls) != 0 {
+			t.Errorf("GET %s sur schéma ancien : handler appelé %v", path, sessions.calls)
+		}
+
+		h = NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{}, quiet)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", path, nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s = %d, 405 attendu", path, rec.Code)
+		}
 	}
 }

@@ -30,20 +30,24 @@ var (
 	errUnauthenticated = httpx.Unauthenticated("unauthenticated", "session requise : se connecter")
 	errCSRFMissing     = httpx.Forbidden("csrf_header_missing",
 		"en-tête X-Zoltar-Request: 1 requis pour toute écriture")
-	errNotFound = httpx.NotFound("not_found", "ressource introuvable")
+	errNotFound            = httpx.NotFound("not_found", "ressource introuvable")
+	errDatabaseUnavailable = httpx.Unavailable("database_unavailable", "base de données indisponible")
 )
 
 // NewHandler assemble les routes. minSchema est la plus petite version de
-// schéma acceptée par le binaire ; sessions est le port de session du noyau.
+// schéma acceptée par le binaire ; access est le port de session et le
+// parcours de connexion du noyau.
 //   - GET /healthz : le processus répond (liveness, HEALTHCHECK Docker). Ne touche pas la base.
 //   - GET /readyz  : la base est joignable et son schéma assez récent (readiness, smoke tests).
 //   - GET /version : environnement et identité de l'image.
+//   - GET /auth/login, GET /auth/callback : parcours de connexion, publics
+//     mais derrière le contrôle de schéma (503 schema_incompatible).
 //   - /api/...     : fermée par défaut, dans cet ordre (NFR-1) : schéma trop
 //     ancien (503 schema_incompatible), pas de session (401 unauthenticated),
-//     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Aucune
-//     route pour l'instant (404 not_found).
+//     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Routes :
+//     GET /api/me, POST /api/logout ; toute autre : 404 not_found.
 //   - /webhooks... : 404 not_found, quelle que soit la méthode.
-func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, sessions noyau.Sessions, log *slog.Logger) http.Handler {
+func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, access noyau.Access, log *slog.Logger) http.Handler {
 	gate := &schemaGate{reader: schema, min: minSchema}
 	mux := http.NewServeMux()
 
@@ -72,11 +76,19 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, sessi
 		})
 	})
 
-	// Les routes métier arriveront derrière la chaîne avec les stories suivantes.
+	// Parcours de connexion : sans session (on vient justement en chercher
+	// une), mais jamais sur un schéma sans les tables du noyau.
+	mux.Handle("GET /auth/login", schemaOnly(gate, log, http.HandlerFunc(access.Login)))
+	mux.Handle("GET /auth/callback", schemaOnly(gate, log, http.HandlerFunc(access.Callback)))
+
 	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteError(w, log, errNotFound)
 	})
-	api := closedAPI(gate, sessions, log, notFound)
+	routes := http.NewServeMux()
+	routes.HandleFunc("GET /api/me", access.Me)
+	routes.HandleFunc("POST /api/logout", access.Logout)
+	routes.Handle("/", notFound)
+	api := closedAPI(gate, access, log, routes)
 	mux.Handle("/api", api)
 	mux.Handle("/api/", api)
 
@@ -87,9 +99,24 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, sessi
 	return mux
 }
 
+// schemaOnly ne laisse passer vers next que sur un schéma compatible.
+func schemaOnly(gate *schemaGate, log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := gate.check(ctx, log); err != nil {
+			httpx.WriteError(w, log, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // closedAPI protège next : schéma, puis session, puis en-tête anti-CSRF sur
 // les écritures. L'ordre compte : sur un schéma trop ancien, la session (en
-// base à partir de la story 1.4) n'est même pas lue.
+// base) n'est même pas lue. next reçoit la session dans le contexte
+// (noyau.SessionFrom). Une panne à la lecture de la session donne 503
+// database_unavailable, jamais une ouverture.
 func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -98,9 +125,10 @@ func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next
 			httpx.WriteError(w, log, err)
 			return
 		}
-		ok, err := sessions.Authenticate(r.WithContext(ctx))
+		session, ok, err := sessions.Authenticate(r.WithContext(ctx))
 		if err != nil {
-			httpx.WriteError(w, log, fmt.Errorf("lecture de la session : %w", err))
+			log.Error("lecture de la session impossible", "err", err)
+			httpx.WriteError(w, log, errDatabaseUnavailable)
 			return
 		}
 		if !ok {
@@ -111,7 +139,7 @@ func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next
 			httpx.WriteError(w, log, errCSRFMissing)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(noyau.WithSession(r.Context(), session)))
 	})
 }
 
@@ -139,7 +167,7 @@ func (g *schemaGate) check(ctx context.Context, log *slog.Logger) error {
 	v, err := g.reader.SchemaVersion(ctx)
 	if err != nil {
 		log.Warn("version du schéma illisible", "err", err)
-		return httpx.Unavailable("database_unavailable", "base de données indisponible")
+		return errDatabaseUnavailable
 	}
 	if v < g.min {
 		log.Warn("schéma trop ancien", "schema_version", v, "min_schema_version", g.min)
