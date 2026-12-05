@@ -38,8 +38,12 @@ const (
 // CallbackPath est le chemin de retour du fournisseur, sous l'URL publique.
 const CallbackPath = "/auth/callback"
 
-// exchangeTimeout borne chaque appel au fournisseur (échange du code, JWKS).
-const exchangeTimeout = 10 * time.Second
+// CallbackBudget borne tout le retour de connexion après le contrôle du
+// schéma : transaction, échange du code, vérification de l'ID token (JWKS) et
+// création de la session, sous un seul délai. Avec le contrôle du schéma, une
+// connexion tient sous le budget d'arrêt du serveur et sous son WriteTimeout
+// (vérifié par test dans cmd/zoltar-api).
+const CallbackBudget = 5 * time.Second
 
 // DB est l'accès à la base : *pgxpool.Pool convient.
 type DB interface {
@@ -85,7 +89,7 @@ type Service struct {
 func New(cfg Config, db DB, now func() time.Time, log *slog.Logger) *Service {
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: exchangeTimeout}
+		client = &http.Client{Timeout: CallbackBudget}
 	}
 	provider := (&oidc.ProviderConfig{
 		IssuerURL: cfg.Provider.Issuer,

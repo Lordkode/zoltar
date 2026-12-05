@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Lordkode/zoltar/internal/cockpit"
+	"github.com/Lordkode/zoltar/internal/httpapi"
 	"github.com/Lordkode/zoltar/internal/noyau"
 )
 
@@ -170,5 +171,21 @@ func TestBricksDeclaredAndMounted(t *testing.T) {
 	// Le registre est valide : serve ne refusera pas de démarrer.
 	if _, err := noyau.NewSwitches(nil, declared, coreFlags(), time.Now, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("registre refusé : %v", err)
+	}
+}
+
+// Une connexion en cours (contrôle du schéma puis retour de connexion) finit
+// avant l'arrêt du serveur et avant son WriteTimeout ; l'arrêt finit avant le
+// SIGKILL de docker stop (rétrospective de l'epic 1, F1).
+func TestTimeBudgets(t *testing.T) {
+	login := httpapi.SchemaCheckTimeout + noyau.LoginBudget
+	if login >= shutdownBudget {
+		t.Errorf("connexion %v ≥ budget d'arrêt %v", login, shutdownBudget)
+	}
+	if login >= writeTimeout {
+		t.Errorf("connexion %v ≥ WriteTimeout %v", login, writeTimeout)
+	}
+	if shutdownBudget >= dockerStopGrace {
+		t.Errorf("budget d'arrêt %v ≥ délai de docker stop %v", shutdownBudget, dockerStopGrace)
 	}
 }

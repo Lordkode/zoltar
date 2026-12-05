@@ -818,4 +818,18 @@ func TestSessionRefusedAfterAllowedEmailChange(t *testing.T) {
 	if s, ok := h.authenticate(c); ok {
 		t.Fatalf("session %+v acceptée après le changement d'adresse autorisée", s)
 	}
+	// Refusée, elle est supprimée : revenir à l'ancienne adresse ne la
+	// ressuscite pas (rétrospective de l'epic 1, F5).
+	var n int
+	if err := h.pool.QueryRow(t.Context(), `SELECT count(*) FROM noyau.sessions WHERE id_hash = $1`,
+		hashOf(c.Value)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("session refusée encore en base (%d ligne)", n)
+	}
+	h.access = h.newAccess(allowedEmail)
+	if s, ok := h.authenticate(c); ok {
+		t.Fatalf("session %+v acceptée après retour à l'ancienne adresse", s)
+	}
 }

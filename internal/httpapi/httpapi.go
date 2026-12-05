@@ -137,10 +137,14 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 	return mux
 }
 
+// SchemaCheckTimeout borne le contrôle du schéma qui précède le parcours de
+// connexion (schemaOnly).
+const SchemaCheckTimeout = 2 * time.Second
+
 // schemaOnly ne laisse passer vers next que sur un schéma compatible.
 func schemaOnly(gate *schemaGate, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), SchemaCheckTimeout)
 		defer cancel()
 		if err := gate.check(ctx, log); err != nil {
 			httpx.WriteError(w, log, err)

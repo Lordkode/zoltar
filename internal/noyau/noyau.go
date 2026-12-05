@@ -77,6 +77,11 @@ type Provider struct {
 	JWKSURL  string
 }
 
+// LoginBudget borne le retour de connexion (GET /auth/callback) après le
+// contrôle du schéma : transaction, échange avec le fournisseur, vérification
+// et création de la session.
+const LoginBudget = access.CallbackBudget
+
 // AccessConfig est la configuration de la connexion.
 type AccessConfig struct {
 	PublicURL    string // ZOLTAR_PUBLIC_URL, sans « / » final

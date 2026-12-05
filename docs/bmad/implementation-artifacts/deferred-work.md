@@ -36,3 +36,18 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-1-6-interrupteur-de-module-et-flags.md`
   summary: Décider avec la SPA (epic 6) comment le front apprend qu'une brique est éteinte (`GET /api/flags` n'expose que les flags).
   evidence: Sans cette information, la navigation proposerait des écrans qui répondent 503 `module_disabled`.
+- source_spec: none
+  summary: Relier par un test les noms de brique réservés (`switches.go`, `reserved`) aux routes `/api/<x>` réellement montées par le noyau (rétrospective de l'epic 1, F3, action 3).
+  evidence: Découpé des correctifs de la rétrospective : livrable indépendant (cmd, httpapi, switches), à faire avant l'epic 2.
+- source_spec: none
+  summary: Catalogue des erreurs transverses dans `httpx` (`database_unavailable`, `not_found`, `unauthenticated`) et délai de 2 s commun, test des codes contre le README, plus le message de `module_disabled` (`{module}` littéral) et le commentaire de `MinSchemaVersion` (rétrospective de l'epic 1, F11, F7, F8, action 5).
+  evidence: Découpé des correctifs de la rétrospective : refonte transverse sur 6 paquets, à relire seule.
+- source_spec: none
+  summary: Étape de compatibilité N-1 en CI : `migrate` de l'arbre courant, puis `serve` de l'image `tree-<hash>` de `main` et rejeu de `/readyz` et `/api` (rétrospective de l'epic 1, F2, action 2).
+  evidence: Découpé des correctifs de la rétrospective ; sans objet tant que `main` (27f565e) précède l'epic 1 : à faire juste après la première PR de release.
+- source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-robustesse-connexion-session.md`
+  summary: Rendre le budget du retour de connexion injectable (champ de configuration) pour tester, avec un faux fournisseur bloquant et un budget de quelques dizaines de ms, qu'il couvre bien tout le parcours.
+  evidence: `TestTimeBudgets` ne compare que des constantes : un `context.Background()` réintroduit dans `callback` passerait inaperçu.
+- source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-robustesse-connexion-session.md`
+  summary: Mentionner la constante publique `noyau.LoginBudget` dans la description du paquet `internal/noyau/` de `CLAUDE.md`.
+  evidence: `CLAUDE.md` liste ce qu'expose le paquet public du noyau ; modification réservée à l'humain (règle de revue : pas d'édition de CLAUDE.md par un correctif).

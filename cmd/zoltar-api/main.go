@@ -59,6 +59,15 @@ Sous-commandes :
   help         affiche cette aide (aussi -h, --help)
 `
 
+// Délais du serveur. Une connexion (contrôle du schéma puis LoginBudget) doit
+// finir avant shutdownBudget, lui-même sous le délai de grâce de docker stop
+// (SIGKILL après 10 s), et avant writeTimeout (vérifié par test).
+const (
+	writeTimeout    = 15 * time.Second
+	shutdownBudget  = 8 * time.Second
+	dockerStopGrace = 10 * time.Second
+)
+
 // errUsage signale un appel invalide : sous-commande inconnue ou argument en trop.
 var errUsage = errors.New("appel invalide")
 
@@ -170,7 +179,7 @@ func run(log *slog.Logger) error {
 			noyau.NewAdmin(clients, switches), switches.Modules(), mountedBricks(switches.Flags(), log), log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -188,7 +197,7 @@ func run(log *slog.Logger) error {
 
 	// docker stop envoie SIGTERM puis SIGKILL après 10 s : on finit les requêtes en cours.
 	log.Info("arrêt demandé, fin des requêtes en cours")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownBudget)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("arrêt : %w", err)

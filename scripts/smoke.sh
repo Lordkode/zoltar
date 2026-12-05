@@ -23,7 +23,8 @@
 #      un second migrate ne fait rien (code 0)
 #      base plus récente (rollback) : migrate avertit, code 0
 #   5. /version expose le tree hash
-#   6. Postgres arrêté : /readyz 503 mais /healthz toujours 200, migrate code 1
+#   6. Postgres arrêté : /readyz 503 mais /healthz toujours 200 ; /api/me,
+#      /api/cockpit/preview, /auth/login et /auth/callback 503 ; migrate code 1
 #   7. docker stop : arrêt propre (code 0)
 set -euo pipefail
 
@@ -269,7 +270,18 @@ echo "ok  /version"
 docker stop "$ID-db" >/dev/null
 [[ "$(http /readyz)" == 503 ]] || fail "/readyz devrait renvoyer 503 base arrêtée"
 [[ "$(http /healthz)" == 200 ]] || fail "/healthz ne doit pas dépendre de la base"
-echo "ok  base arrêtée : readyz 503, healthz 200"
+# Base arrêtée, /api et la connexion répondent 503 typé, jamais une ouverture
+# ni une 500 (rétrospective de l'epic 1, F6).
+for route in /api/me /api/cockpit/preview; do
+  out="$(api GET "$route")"
+  [[ "$(tail -n1 <<<"$out")" == 503 ]] || fail "$route base arrêtée : 503 attendu : $out"
+  grep -q '"database_unavailable"' <<<"$out" || fail "$route base arrêtée : database_unavailable attendu : $out"
+done
+[[ "$(http /auth/callback)" == 503 ]] || fail "/auth/callback base arrêtée : 503 attendu"
+out="$(body /auth/login)"
+grep -q '"database_unavailable"' <<<"$out" || fail "/auth/login base arrêtée : database_unavailable attendu : $out"
+[[ "$(http /auth/login)" == 503 ]] || fail "/auth/login base arrêtée : 503 attendu"
+echo "ok  base arrêtée : readyz 503, healthz 200 ; /api/me, /api/cockpit/preview, /auth/login et /auth/callback 503"
 
 # Le déploiement s'arrête sur un migrate en échec : il doit sortir en erreur.
 code=0
