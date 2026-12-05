@@ -7,7 +7,9 @@
 #   3. le conteneur devient "healthy" (HEALTHCHECK distroless) sur une base vide :
 #      /healthz 200, mais /readyz et /api 503 schema_incompatible
 #   4. migrate (conteneur éphémère, PG* seules) : /readyz passe à 200 sans
-#      redémarrer l'api, /api 404 ; un second migrate ne fait rien (code 0)
+#      redémarrer l'api ; /api reste fermée (GET et POST 401 unauthenticated,
+#      aucune session avant la story 1.4) et /webhooks répond 404 ;
+#      un second migrate ne fait rien (code 0)
 #      base plus récente (rollback) : migrate avertit, code 0
 #   5. /version expose le tree hash
 #   6. Postgres arrêté : /readyz 503 mais /healthz toujours 200, migrate code 1
@@ -28,8 +30,9 @@ trap cleanup EXIT
 fail() { printf 'ÉCHEC : %s\n' "$*" >&2; docker logs "$ID-api" 2>&1 | tail -20 >&2 || true; exit 1; }
 
 # Appel HTTP depuis un conteneur du même réseau (aucun port publié, même en local).
-http() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -w '%{http_code}' "http://$ID-api:8080$1"; }
-body() { docker run --rm --network "$ID" curlimages/curl:latest -s "http://$ID-api:8080$1"; }
+# Méthode facultative en second argument (GET par défaut).
+http() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -w '%{http_code}' -X "${2:-GET}" "http://$ID-api:8080$1"; }
+body() { docker run --rm --network "$ID" curlimages/curl:latest -s -X "${2:-GET}" "http://$ID-api:8080$1"; }
 
 wait_health() {
   for _ in $(seq 1 30); do
@@ -98,8 +101,18 @@ migrate() {
 out="$(migrate)" || fail "migrate : $out"
 grep -q 'migrations appliquées' <<<"$out" || fail "migrate : rien d'appliqué sur base vide : $out"
 [[ "$(http /readyz)" == 200 ]] || fail "/readyz après migrate, sans redémarrage"
-[[ "$(http /api/x)" == 404 ]] || fail "/api après migrate : 404 attendu (aucune route)"
-echo "ok  migrate : readyz 200 sans redémarrer l'api, api 404"
+echo "ok  migrate : readyz 200 sans redémarrer l'api"
+
+# API fermée par défaut : aucune session n'existe avant la story 1.4.
+for method in GET POST; do
+  [[ "$(http /api/x "$method")" == 401 ]] || fail "$method /api/x après migrate : 401 attendu"
+  grep -q '"code":"unauthenticated"' <<<"$(body /api/x "$method")" || fail "$method /api/x sans unauthenticated"
+done
+for method in GET POST; do
+  [[ "$(http /webhooks "$method")" == 404 ]] || fail "$method /webhooks : 404 attendu"
+  grep -q '"code":"not_found"' <<<"$(body /webhooks/x "$method")" || fail "$method /webhooks/x sans not_found"
+done
+echo "ok  api fermée : GET et POST /api/x 401 unauthenticated, /webhooks 404"
 
 out="$(migrate)" || fail "second migrate : $out"
 grep -q 'déjà à jour' <<<"$out" || fail "second migrate : « déjà à jour » attendu : $out"

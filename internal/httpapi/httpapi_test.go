@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/Lordkode/zoltar/internal/noyau"
 )
 
 type fakeDB struct{ err error }
@@ -27,7 +30,27 @@ func (f *fakeSchema) SchemaVersion(context.Context) (int, error) {
 	return f.version, f.err
 }
 
+// fakeSessions accepte ou refuse toute requête, ou tombe en panne, et
+// compte les lectures.
+type fakeSessions struct {
+	ok          bool
+	err         error
+	reads       int
+	hasDeadline bool // la requête reçue portait une échéance
+}
+
+func (f *fakeSessions) Authenticate(r *http.Request) (bool, error) {
+	f.reads++
+	_, f.hasDeadline = r.Context().Deadline()
+	return f.ok, f.err
+}
+
 const minSchema = 3
+
+// newHandler câble le port de session fermé, celui de serve jusqu'à la 1.4.
+func newHandler(env string, db Pinger, schema SchemaReader) http.Handler {
+	return NewHandler(env, db, schema, minSchema, noyau.ClosedSessions{}, quiet)
+}
 
 func current() *fakeSchema { return &fakeSchema{version: minSchema} }
 
@@ -47,31 +70,31 @@ func do(t *testing.T, h http.Handler, method, path string) (int, map[string]any)
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 func TestHealthzIgnoresDatabase(t *testing.T) {
-	h := NewHandler("staging", fakeDB{err: errors.New("down")}, current(), minSchema, quiet)
+	h := newHandler("staging", fakeDB{err: errors.New("down")}, current())
 	if code, _ := do(t, h, "GET", "/healthz"); code != http.StatusOK {
 		t.Fatalf("/healthz = %d, attendu 200 même base coupée", code)
 	}
 }
 
 func TestReadyz(t *testing.T) {
-	if code, _ := do(t, NewHandler("staging", fakeDB{}, current(), minSchema, quiet), "GET", "/readyz"); code != http.StatusOK {
+	if code, _ := do(t, newHandler("staging", fakeDB{}, current()), "GET", "/readyz"); code != http.StatusOK {
 		t.Fatalf("/readyz base OK = %d, attendu 200", code)
 	}
-	code, body := do(t, NewHandler("staging", fakeDB{err: errors.New("down")}, current(), minSchema, quiet), "GET", "/readyz")
+	code, body := do(t, newHandler("staging", fakeDB{err: errors.New("down")}, current()), "GET", "/readyz")
 	if code != http.StatusServiceUnavailable || body["database"] != "down" {
 		t.Fatalf("/readyz base coupée = %d %v, attendu 503 database=down", code, body)
 	}
 }
 
 func TestVersion(t *testing.T) {
-	code, body := do(t, NewHandler("prod", fakeDB{}, current(), minSchema, quiet), "GET", "/version")
+	code, body := do(t, newHandler("prod", fakeDB{}, current()), "GET", "/version")
 	if code != http.StatusOK || body["env"] != "prod" || body["tree"] == "" {
 		t.Fatalf("/version = %d %v", code, body)
 	}
 }
 
 func TestMethodAndPath(t *testing.T) {
-	h := NewHandler("staging", fakeDB{}, current(), minSchema, quiet)
+	h := newHandler("staging", fakeDB{}, current())
 	// Réponses d'erreur du routeur standard : texte brut, pas JSON.
 	for _, tc := range []struct {
 		method, path string
@@ -96,28 +119,30 @@ func errorCode(body map[string]any) string {
 }
 
 // Matrice de la story 1.2 : base trop ancienne, compatible, plus récente.
+// Schéma compatible, /api reste fermée sans session (401, story 1.3).
 func TestSchemaGate(t *testing.T) {
 	tests := []struct {
-		name      string
-		version   int
-		wantReady int
-		wantAPI   int
-		wantCode  string // error.code attendu sur /readyz et /api ; vide si compatible
+		name         string
+		version      int
+		wantReady    int
+		wantReadyErr string // error.code attendu sur /readyz ; vide si prête
+		wantAPI      int
+		wantAPIErr   string
 	}{
-		{"base vide", 0, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "schema_incompatible"},
-		{"base trop ancienne", minSchema - 1, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "schema_incompatible"},
-		{"base compatible", minSchema, http.StatusOK, http.StatusNotFound, ""},
-		{"base plus récente", minSchema + 5, http.StatusOK, http.StatusNotFound, ""},
+		{"base vide", 0, http.StatusServiceUnavailable, "schema_incompatible", http.StatusServiceUnavailable, "schema_incompatible"},
+		{"base trop ancienne", minSchema - 1, http.StatusServiceUnavailable, "schema_incompatible", http.StatusServiceUnavailable, "schema_incompatible"},
+		{"base compatible", minSchema, http.StatusOK, "", http.StatusUnauthorized, "unauthenticated"},
+		{"base plus récente", minSchema + 5, http.StatusOK, "", http.StatusUnauthorized, "unauthenticated"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHandler("staging", fakeDB{}, &fakeSchema{version: tt.version}, minSchema, quiet)
+			h := newHandler("staging", fakeDB{}, &fakeSchema{version: tt.version})
 			if code, _ := do(t, h, "GET", "/healthz"); code != http.StatusOK {
 				t.Errorf("/healthz = %d, 200 attendu quel que soit le schéma", code)
 			}
 			code, body := do(t, h, "GET", "/readyz")
-			if code != tt.wantReady || errorCode(body) != tt.wantCode {
-				t.Errorf("/readyz = %d %v, %d %q attendu", code, body, tt.wantReady, tt.wantCode)
+			if code != tt.wantReady || errorCode(body) != tt.wantReadyErr {
+				t.Errorf("/readyz = %d %v, %d %q attendu", code, body, tt.wantReady, tt.wantReadyErr)
 			}
 			for _, path := range []string{"/api", "/api/", "/api/admin/clients"} {
 				for _, method := range []string{"GET", "POST"} {
@@ -126,11 +151,9 @@ func TestSchemaGate(t *testing.T) {
 					if rec.Code != tt.wantAPI {
 						t.Errorf("%s %s = %d, %d attendu", method, path, rec.Code, tt.wantAPI)
 					}
-					if tt.wantCode != "" {
-						var b map[string]any
-						if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil || errorCode(b) != tt.wantCode {
-							t.Errorf("%s %s : corps %q, error.code %q attendu", method, path, rec.Body.String(), tt.wantCode)
-						}
+					var b map[string]any
+					if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil || errorCode(b) != tt.wantAPIErr {
+						t.Errorf("%s %s : corps %q, error.code %q attendu", method, path, rec.Body.String(), tt.wantAPIErr)
 					}
 				}
 			}
@@ -140,7 +163,7 @@ func TestSchemaGate(t *testing.T) {
 
 // Le message de schema_incompatible est présent (format d'erreur unique).
 func TestSchemaIncompatibleMessage(t *testing.T) {
-	h := NewHandler("staging", fakeDB{}, &fakeSchema{version: 0}, minSchema, quiet)
+	h := newHandler("staging", fakeDB{}, &fakeSchema{version: 0})
 	_, body := do(t, h, "GET", "/readyz")
 	e, _ := body["error"].(map[string]any)
 	if msg, _ := e["message"].(string); msg == "" {
@@ -151,7 +174,7 @@ func TestSchemaIncompatibleMessage(t *testing.T) {
 // La base injoignable garde sa réponse : le contrôle de schéma ne la masque pas.
 func TestReadyzDatabaseDownBeforeSchema(t *testing.T) {
 	schema := &fakeSchema{version: 0}
-	h := NewHandler("staging", fakeDB{err: errors.New("down")}, schema, minSchema, quiet)
+	h := newHandler("staging", fakeDB{err: errors.New("down")}, schema)
 	code, body := do(t, h, "GET", "/readyz")
 	if code != http.StatusServiceUnavailable || body["database"] != "down" {
 		t.Fatalf("/readyz = %d %v, 503 database=down attendu", code, body)
@@ -163,14 +186,12 @@ func TestReadyzDatabaseDownBeforeSchema(t *testing.T) {
 
 // Version illisible : 503, jamais d'ouverture par défaut.
 func TestSchemaReadError(t *testing.T) {
-	h := NewHandler("staging", fakeDB{}, &fakeSchema{err: errors.New("boom")}, minSchema, quiet)
-	if code, _ := do(t, h, "GET", "/readyz"); code != http.StatusServiceUnavailable {
-		t.Fatalf("/readyz = %d, 503 attendu", code)
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/api/x", nil))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("/api/x = %d, 503 attendu", rec.Code)
+	h := newHandler("staging", fakeDB{}, &fakeSchema{err: errors.New("boom")})
+	for _, path := range []string{"/readyz", "/api/x"} {
+		code, errCode, msg := request(t, h, "GET", path, "")
+		if code != http.StatusServiceUnavailable || errCode != "database_unavailable" || msg == "" {
+			t.Errorf("%s = %d %q %q, 503 database_unavailable avec message attendu", path, code, errCode, msg)
+		}
 	}
 }
 
@@ -178,7 +199,7 @@ func TestSchemaReadError(t *testing.T) {
 // migrate passe, et se referme si la base redescend (restauration).
 func TestSchemaGateRereadsEveryCheck(t *testing.T) {
 	schema := &fakeSchema{version: minSchema - 1}
-	h := NewHandler("staging", fakeDB{}, schema, minSchema, quiet)
+	h := newHandler("staging", fakeDB{}, schema)
 	if code, _ := do(t, h, "GET", "/readyz"); code != http.StatusServiceUnavailable {
 		t.Fatalf("/readyz avant migrate = %d, 503 attendu", code)
 	}
@@ -195,5 +216,157 @@ func TestSchemaGateRereadsEveryCheck(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/api/x", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("/api/x après restauration = %d, 503 attendu", rec.Code)
+	}
+}
+
+// request envoie une requête, avec l'en-tête anti-CSRF si csrf n'est pas vide,
+// et renvoie le statut et le corps d'erreur décodé.
+func request(t *testing.T, h http.Handler, method, path, csrf string) (int, string, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+	if csrf != "" {
+		r.Header.Set("X-Zoltar-Request", csrf)
+	}
+	h.ServeHTTP(rec, r)
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("%s %s : Content-Type %q, application/json attendu", method, path, ct)
+	}
+	var body struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("%s %s : corps non JSON : %q", method, path, rec.Body.String())
+	}
+	return rec.Code, body.Error.Code, body.Error.Message
+}
+
+// Matrice de la story 1.3 : une ligne par cas, dans l'ordre
+// schéma → session → anti-CSRF → route.
+func TestClosedAPI(t *testing.T) {
+	const (
+		closed = iota // ClosedSessions, comme serve
+		open          // session valide (faux port)
+		broken        // port de session en panne
+	)
+	tests := []struct {
+		name         string
+		schema       int
+		session      int
+		method, path string
+		csrf         string
+		want         int
+		wantCode     string
+	}{
+		{"lecture anonyme", minSchema, closed, "GET", "/api/x", "", http.StatusUnauthorized, "unauthenticated"},
+		{"lecture anonyme HEAD", minSchema, closed, "HEAD", "/api/x", "", http.StatusUnauthorized, "unauthenticated"},
+		{"écriture anonyme", minSchema, closed, "POST", "/api/x", "", http.StatusUnauthorized, "unauthenticated"},
+		{"écriture anonyme avec en-tête", minSchema, closed, "POST", "/api/x", "1", http.StatusUnauthorized, "unauthenticated"},
+		{"écriture sans en-tête", minSchema, open, "POST", "/api/x", "", http.StatusForbidden, "csrf_header_missing"},
+		{"écriture complète", minSchema, open, "POST", "/api/x", "1", http.StatusNotFound, "not_found"},
+		{"lecture avec session", minSchema, open, "GET", "/api/x", "", http.StatusNotFound, "not_found"},
+		{"OPTIONS sans en-tête", minSchema, open, "OPTIONS", "/api/x", "", http.StatusNotFound, "not_found"},
+		{"en-tête faux", minSchema, open, "POST", "/api/x", "0", http.StatusForbidden, "csrf_header_missing"},
+		{"en-tête true", minSchema, open, "POST", "/api/x", "true", http.StatusForbidden, "csrf_header_missing"},
+		{"DELETE sans en-tête", minSchema, open, "DELETE", "/api/x", "", http.StatusForbidden, "csrf_header_missing"},
+		{"PUT sans en-tête", minSchema, open, "PUT", "/api/x", "", http.StatusForbidden, "csrf_header_missing"},
+		{"PATCH sans en-tête", minSchema, open, "PATCH", "/api/x", "", http.StatusForbidden, "csrf_header_missing"},
+		{"schéma ancien sans session", minSchema - 1, closed, "GET", "/api/x", "", http.StatusServiceUnavailable, "schema_incompatible"},
+		{"schéma ancien avec session", minSchema - 1, open, "POST", "/api/x", "1", http.StatusServiceUnavailable, "schema_incompatible"},
+		{"schéma ancien, session en panne", minSchema - 1, broken, "GET", "/api/x", "", http.StatusServiceUnavailable, "schema_incompatible"},
+		{"session en panne", minSchema, broken, "GET", "/api/x", "", http.StatusInternalServerError, "internal"},
+		{"racine /api anonyme", minSchema, closed, "GET", "/api", "", http.StatusUnauthorized, "unauthenticated"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sessions noyau.Sessions = noyau.ClosedSessions{}
+			switch tt.session {
+			case open:
+				sessions = &fakeSessions{ok: true}
+			case broken:
+				sessions = &fakeSessions{err: errors.New("pg : connexion refusée")}
+			}
+			h := NewHandler("staging", fakeDB{}, &fakeSchema{version: tt.schema}, minSchema, sessions, quiet)
+			if tt.method == "HEAD" {
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
+				if rec.Code != tt.want {
+					t.Fatalf("%s %s = %d, %d attendu", tt.method, tt.path, rec.Code, tt.want)
+				}
+				return
+			}
+			code, errCode, msg := request(t, h, tt.method, tt.path, tt.csrf)
+			if code != tt.want || errCode != tt.wantCode || msg == "" {
+				t.Fatalf("%s %s = %d %q %q, %d %q attendu", tt.method, tt.path, code, errCode, msg, tt.want, tt.wantCode)
+			}
+		})
+	}
+}
+
+// La session est lue sous l'échéance de 2 s de la chaîne (elle sera en base).
+func TestClosedAPISessionDeadline(t *testing.T) {
+	sessions := &fakeSessions{ok: true}
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, quiet)
+	request(t, h, "GET", "/api/x", "")
+	if sessions.reads != 1 || !sessions.hasDeadline {
+		t.Fatalf("session lue %d fois, échéance %v : une lecture avec échéance attendue", sessions.reads, sessions.hasDeadline)
+	}
+}
+
+// Schéma trop ancien : la session n'est même pas lue (elle sera en base).
+func TestClosedAPISchemaBeforeSession(t *testing.T) {
+	sessions := &fakeSessions{ok: true}
+	h := NewHandler("staging", fakeDB{}, &fakeSchema{version: 0}, minSchema, sessions, quiet)
+	request(t, h, "GET", "/api/x", "")
+	if sessions.reads != 0 {
+		t.Fatalf("session lue %d fois sur un schéma trop ancien", sessions.reads)
+	}
+}
+
+// Port de session en panne : 500 internal, message générique, détail dans le journal seulement.
+func TestClosedAPISessionError(t *testing.T) {
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{err: errors.New("pg : connexion refusée")}, log)
+	code, errCode, msg := request(t, h, "GET", "/api/x", "")
+	if code != http.StatusInternalServerError || errCode != "internal" {
+		t.Fatalf("= %d %q, 500 internal attendu", code, errCode)
+	}
+	if strings.Contains(msg, "pg") {
+		t.Fatalf("détail interne dans la réponse : %q", msg)
+	}
+	if !strings.Contains(logs.String(), "pg : connexion refusée") {
+		t.Fatalf("détail absent du journal : %q", logs.String())
+	}
+}
+
+// /webhooks n'existe pas : 404 au format d'erreur, quelle que soit la méthode,
+// même avec une session et l'en-tête.
+func TestWebhooksNotFound(t *testing.T) {
+	for _, sessions := range []noyau.Sessions{noyau.ClosedSessions{}, &fakeSessions{ok: true}} {
+		h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, quiet)
+		for _, path := range []string{"/webhooks", "/webhooks/", "/webhooks/x", "/webhooks/google/calendar"} {
+			for _, method := range []string{"GET", "POST", "DELETE"} {
+				for _, csrf := range []string{"", "1"} {
+					if code, errCode, _ := request(t, h, method, path, csrf); code != http.StatusNotFound || errCode != "not_found" {
+						t.Errorf("%s %s = %d %q, 404 not_found attendu", method, path, code, errCode)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Routes publiques : aucune session demandée, comportement inchangé.
+func TestPublicRoutesWithoutSession(t *testing.T) {
+	sessions := &fakeSessions{}
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, sessions, quiet)
+	for _, path := range []string{"/healthz", "/readyz", "/version"} {
+		if code, _ := do(t, h, "GET", path); code != http.StatusOK {
+			t.Errorf("%s = %d, 200 attendu sans session", path, code)
+		}
+	}
+	if sessions.reads != 0 {
+		t.Fatalf("session lue %d fois sur les routes publiques", sessions.reads)
 	}
 }
