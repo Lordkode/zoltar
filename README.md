@@ -7,16 +7,19 @@ Pour l'instant, une api minimale en Go : `zoltar-api`, qui sert de squelette pou
 | Route | Rôle |
 |---|---|
 | `GET /healthz` | le processus répond (HEALTHCHECK Docker), sans toucher la base |
-| `GET /readyz` | Postgres est joignable (200, sinon 503) |
+| `GET /readyz` | Postgres est joignable et son schéma assez récent (200 ; sinon 503, `schema_incompatible` si le schéma est trop ancien) |
+| `/api/...` | 503 `schema_incompatible` tant que le schéma est trop ancien ; aucune route pour l'instant |
 | `GET /version` | environnement, hash d'arbre Git et commit de l'image |
 
 ## Développement
 Prérequis : Go (la version de `go.mod` est téléchargée automatiquement) et Docker.
 ```bash
 export PATH=/usr/local/go/bin:$PATH   # si `go` est introuvable (à mettre dans ~/.zshrc)
-make check                            # gofmt, vet, golangci-lint, tests, shellcheck, smoke test
+make check                            # gofmt, vet, golangci-lint, tests, db-tests, shellcheck, smoke test
 ```
-`make smoke` construit l'image, la lance avec un Postgres jetable, vérifie les routes, l'arrêt propre et le comportement base coupée, puis supprime tout.
+Le schéma n'est modifié que par `zoltar-api migrate` (fichiers `migrations/NNNN_nom.sql`, ADR-0006), lancée par le déploiement entre la sauvegarde et le démarrage ; `serve` ne migre jamais. `make db-tests` lance les tests d'intégration contre un `postgres:18` jetable.
+
+`make smoke` construit l'image, la lance avec un Postgres jetable, vérifie les routes, `migrate` sur base vide, l'arrêt propre et le comportement base coupée, puis supprime tout.
 
 ## CI
 Jenkins (`jenkins.int.zoltar.cloud`, dans le tailnet, déployé par `zoltar-infra`) scanne le repo toutes les 2 minutes et suit le `Jenkinsfile`. Il construit `develop`, `main`, les PR du repo (jamais des forks) et les tags `v*`, et publie ses statuts sur GitHub. Chaque étape est dans `scripts/ci.sh` et se rejoue en local, par exemple :

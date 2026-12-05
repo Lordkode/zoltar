@@ -4,14 +4,18 @@ Code applicatif de Zoltar. L'api `zoltar-api` (Go) est déployée par le repo `z
 dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`).
 
 ## Arborescence
-- `cmd/zoltar-api/` : point d'entrée ; sous-commandes `serve` (par défaut) et `healthcheck` (HEALTHCHECK Docker),
+- `cmd/zoltar-api/` : point d'entrée ; sous-commandes `serve` (par défaut), `healthcheck` (HEALTHCHECK Docker)
+  et `migrate` (lancée par le déploiement, PG* seules),
   toute autre rejetée avec le code 2 avant lecture de la configuration (ADR-0006)
 - `internal/config/` : variables d'environnement, fail-fast
-- `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`)
+- `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`, `/api/`) ; `/readyz` et `/api` en 503
+  `schema_incompatible` sous `migrations.MinSchemaVersion`
+- `migrations/` : SQL embarqué `NNNN_nom.sql` (séquence unique, expand/contract), `MinSchemaVersion`,
+  `Apply` (seule `migrate` l'appelle), `Version` ; tests d'intégration sous `//go:build integration`
 - `internal/buildinfo/` : hash d'arbre et commit, injectés par `-ldflags`
 - `Dockerfile` : distroless static, non root, bases épinglées par digest
 - `Jenkinsfile` : pipeline (Jenkins de zoltar-infra, ADR-0002) ; aiguille vers `scripts/ci.sh`
-- `scripts/ci.sh` : étapes de CI (go, lint, promotion, image, require, release), rejouables en local
+- `scripts/ci.sh` : étapes de CI (go, lint, db-tests, promotion, image, require, release), rejouables en local
 - `scripts/smoke.sh` : smoke test de l'image (local et CI)
 - `_bmad/`, `.claude/skills/bmad-*` : méthode BMAD v6.12.4 (ADR-0003), générés par l'installeur,
   personnalisation dans `_bmad/custom/` uniquement
@@ -33,7 +37,7 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 ## Validation (obligatoire avant chaque commit)
 ```bash
 export PATH=/usr/local/go/bin:$PATH
-make check     # gofmt, vet, golangci-lint (Docker), tests -race, shellcheck (Docker), smoke test
+make check     # gofmt, vet, golangci-lint (Docker), tests -race, db-tests (Postgres jetable), shellcheck (Docker), smoke test
 git status
 ```
 

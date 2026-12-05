@@ -72,6 +72,7 @@ Côté infra, les secrets (adresse autorisée, clients OAuth, clé de chiffremen
 
 ### Migrations au déploiement
 - Seule `zoltar-api migrate` modifie le schéma ; `serve` ne migre jamais.
+- Sur une base plus récente que le binaire (cas normal après un rollback d'image), `migrate` n'applique rien, journalise un avertissement et sort avec le code 0 : le déploiement de N-1 passe sans intervention (story 1.2).
 - Le déploiement (zoltar-infra) enchaîne la sauvegarde, puis `migrate`, puis le démarrage.
 - Le binaire embarque la plus petite version de schéma qu'il accepte :
   - **base trop ancienne** : `serve` démarre, mais `/readyz` et `/api` répondent 503 (`schema_incompatible`), tandis que `/healthz` reste à 200. `sync` et `rebuild-projections` sortent en erreur ;
