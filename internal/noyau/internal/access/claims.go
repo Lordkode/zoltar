@@ -23,8 +23,7 @@ var (
 		"adresse e-mail non vérifiée chez le fournisseur")
 	errEmailNotAllowed = httpx.Forbidden("login_email_not_allowed",
 		"cette adresse n'est pas autorisée à se connecter")
-	errDatabase = httpx.Unavailable("database_unavailable",
-		"base de données indisponible")
+	errDatabase = httpx.ErrDatabaseUnavailable
 )
 
 // claims sont les revendications de l'ID token dont la connexion a besoin.

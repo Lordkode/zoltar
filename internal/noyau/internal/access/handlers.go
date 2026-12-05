@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -14,7 +13,7 @@ import (
 )
 
 // dbTimeout borne les requêtes en base des routes de connexion.
-const dbTimeout = 2 * time.Second
+const dbTimeout = httpx.DBTimeout
 
 // Authenticate lit le cookie de session et prolonge la session si elle est
 // valide. Une erreur signale une panne, jamais une session absente.

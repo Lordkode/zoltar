@@ -135,7 +135,7 @@ func (a *AccessService) Callback(w http.ResponseWriter, r *http.Request) { a.svc
 // Logout implémente Access.
 func (a *AccessService) Logout(w http.ResponseWriter, r *http.Request) { a.svc.Logout(w, r) }
 
-var errUnauthenticated = httpx.Unauthenticated("unauthenticated", "session requise : se connecter")
+var errUnauthenticated = httpx.ErrUnauthenticated
 
 // Me répond {"email":"…"} pour la session de la requête.
 func (a *AccessService) Me(w http.ResponseWriter, r *http.Request) {

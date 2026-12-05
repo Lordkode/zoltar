@@ -30,7 +30,7 @@ Le cockpit est la première brique (`internal/cockpit`). Une brique s'éteint et
 | Route (derrière la chaîne `/api`) | Rôle |
 |---|---|
 | `GET /api/admin/modules` | `{"modules":[{"name","enabled","updated_at"}]}`, les briques déclarées |
-| `POST /api/admin/modules/{module}/disable` | 200 et la brique, éteinte (idempotent) : `/api/cockpit/...` répond alors 503 `module_disabled` ; `/api/admin`, `/api/me`, `/api/logout` et `/api/flags` restent servis ; 404 `module_not_found` |
+| `POST /api/admin/modules/{module}/disable` | 200 et la brique, éteinte (idempotent) : `/api/cockpit/...` répond alors 503 `module_disabled` (le message donne la route qui rallume la brique) ; `/api/admin`, `/api/me`, `/api/logout` et `/api/flags` restent servis ; 404 `module_not_found` |
 | `POST /api/admin/modules/{module}/enable` | 200 et la brique, rallumée ; mêmes erreurs |
 | `GET /api/admin/flags` | `{"flags":[{"name","owner","enabled","updated_at"}]}`, les flags déclarés avec leur module propriétaire (`updated_at` à `null` sans ligne en base) |
 | `POST /api/admin/flags/{name}/enable` | 200 et le flag, activé (ligne créée si absente, idempotent) ; 404 `flag_not_found` |

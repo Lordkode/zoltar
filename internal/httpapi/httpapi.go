@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Lordkode/zoltar/internal/buildinfo"
 	"github.com/Lordkode/zoltar/internal/noyau"
@@ -30,14 +29,19 @@ type SchemaReader interface {
 
 // Erreurs de la chaîne /api et des chemins fermés.
 var (
-	errUnauthenticated = httpx.Unauthenticated("unauthenticated", "session requise : se connecter")
+	errUnauthenticated = httpx.ErrUnauthenticated
 	errCSRFMissing     = httpx.Forbidden("csrf_header_missing",
 		"en-tête X-Zoltar-Request: 1 requis pour toute écriture")
-	errNotFound            = httpx.NotFound("not_found", "ressource introuvable")
-	errDatabaseUnavailable = httpx.Unavailable("database_unavailable", "base de données indisponible")
-	errModuleDisabled      = httpx.Unavailable("module_disabled",
-		"brique éteinte : la rallumer par POST /api/admin/modules/{module}/enable")
+	errNotFound            = httpx.ErrNotFound
+	errDatabaseUnavailable = httpx.ErrDatabaseUnavailable
 )
+
+// moduleDisabled est l'erreur d'une brique éteinte : le message dit comment
+// rallumer cette brique-là.
+func moduleDisabled(name string) *httpx.Error {
+	return httpx.Unavailable("module_disabled",
+		"brique éteinte : la rallumer par POST /api/admin/modules/"+name+"/enable")
+}
 
 // Brick est une brique montée sous /api/<Name>/, derrière son interrupteur.
 // Routes reçoit les chemins complets (/api/<Name>/...).
@@ -75,7 +79,7 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 	})
 
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), httpx.DBTimeout)
 		defer cancel()
 		if err := db.Ping(ctx); err != nil {
 			log.Warn("readyz : base injoignable", "err", err)
@@ -165,8 +169,9 @@ func CoreAPIPrefixes() []string {
 }
 
 // SchemaCheckTimeout borne le contrôle du schéma qui précède le parcours de
-// connexion (schemaOnly).
-const SchemaCheckTimeout = 2 * time.Second
+// connexion (schemaOnly). Il suit httpx.DBTimeout : relever ce délai commun
+// allonge aussi la connexion (TestTimeBudgets dans cmd/zoltar-api).
+const SchemaCheckTimeout = httpx.DBTimeout
 
 // schemaOnly ne laisse passer vers next que sur un schéma compatible.
 func schemaOnly(gate *schemaGate, log *slog.Logger, next http.Handler) http.Handler {
@@ -188,7 +193,7 @@ func schemaOnly(gate *schemaGate, log *slog.Logger, next http.Handler) http.Hand
 // database_unavailable, jamais une ouverture.
 func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), httpx.DBTimeout)
 		defer cancel()
 		if err := gate.check(ctx, log); err != nil {
 			httpx.WriteError(w, log, err)
@@ -218,8 +223,9 @@ func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next
 // ouverture. Placé après la chaîne /api : seule une session
 // authentifiée apprend qu'une brique est éteinte.
 func moduleGate(modules noyau.Modules, name string, log *slog.Logger, next http.Handler) http.Handler {
+	errDisabled := moduleDisabled(name)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), httpx.DBTimeout)
 		on, err := modules.Enabled(ctx, name)
 		cancel()
 		switch {
@@ -229,7 +235,7 @@ func moduleGate(modules noyau.Modules, name string, log *slog.Logger, next http.
 			log.Error("lecture de l'interrupteur impossible", "module", name, "err", err)
 			httpx.WriteError(w, log, errDatabaseUnavailable)
 		case !on:
-			httpx.WriteError(w, log, errModuleDisabled)
+			httpx.WriteError(w, log, errDisabled)
 		default:
 			next.ServeHTTP(w, r)
 		}

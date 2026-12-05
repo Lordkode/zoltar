@@ -604,6 +604,10 @@ func TestModuleGate(t *testing.T) {
 			if code != http.StatusServiceUnavailable || errCode != "module_disabled" || msg == "" {
 				t.Errorf("%s %s brique éteinte = %d %q, 503 module_disabled attendu", method, path, code, errCode)
 			}
+			// Le message nomme la brique à rallumer (rétrospective de l'epic 1, F7).
+			if !strings.Contains(msg, "POST /api/admin/modules/cockpit/enable") {
+				t.Errorf("%s %s brique éteinte : message %q sans la route de la brique", method, path, msg)
+			}
 		}
 	}
 	if !modules.hasDeadline {
@@ -682,5 +686,15 @@ func TestModuleGateError(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "pg : connexion refusée") {
 		t.Fatalf("détail absent du journal : %q", logs.String())
+	}
+}
+
+// Le message de module_disabled nomme la brique de la requête, pas une brique
+// fixe (rétrospective de l'epic 1, F7).
+func TestModuleDisabledNamesBrick(t *testing.T) {
+	for _, name := range []string{"cockpit", "autre"} {
+		if msg := moduleDisabled(name).Message; !strings.Contains(msg, "POST /api/admin/modules/"+name+"/enable") {
+			t.Errorf("moduleDisabled(%q) = %q", name, msg)
+		}
 	}
 }

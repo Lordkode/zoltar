@@ -54,3 +54,6 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-noms-de-brique-reserves.md`
   summary: Citer `noyau.ReservedBrickNames()`, `httpapi.CoreAPIPrefixes()` et la table `coreRoutes` dans `CLAUDE.md` (avec `noyau.LoginBudget`, déjà reporté).
   evidence: `CLAUDE.md` liste les exports du noyau et le rôle de `httpapi` ; modification réservée à l'humain.
+- source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-catalogue-erreurs.md`
+  summary: Décrire dans `CLAUDE.md` (entrée `internal/platform/`) le catalogue de `httpx` (`ErrDatabaseUnavailable`, `ErrNotFound`, `ErrUnauthenticated`, `DBTimeout`) et la règle « tout code d'erreur figure dans le README » tenue par `TestCodesDocumentedInREADME`.
+  evidence: `CLAUDE.md` décrit `httpx` comme seul traducteur ; modification réservée à l'humain.

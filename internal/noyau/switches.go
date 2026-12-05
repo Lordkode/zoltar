@@ -156,11 +156,11 @@ func (s *SwitchesService) FrontFlags(w http.ResponseWriter, r *http.Request) { s
 // Erreurs du contrôle de flag.
 var (
 	errFeatureDisabled  = httpx.NotFound("feature_disabled", "fonctionnalité désactivée")
-	errSwitchesDatabase = httpx.Unavailable("database_unavailable", "base de données indisponible")
+	errSwitchesDatabase = httpx.ErrDatabaseUnavailable
 )
 
 // checkTimeout borne la lecture d'un flag.
-const checkTimeout = 2 * time.Second
+const checkTimeout = httpx.DBTimeout
 
 // RequireFlag ne laisse passer vers next que si le flag f est activé : sinon
 // 404 feature_disabled, comme si la route n'existait pas. Une panne donne 503

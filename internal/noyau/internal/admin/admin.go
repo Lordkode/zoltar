@@ -29,7 +29,7 @@ import (
 const MaxBody = 4 << 10
 
 // dbTimeout borne les requêtes en base d'un appel.
-const dbTimeout = 2 * time.Second
+const dbTimeout = httpx.DBTimeout
 
 // Service est ce que les handlers demandent au domaine : *clients.Service
 // convient.
@@ -51,7 +51,7 @@ var (
 	errPersonalImmutable = httpx.Conflict("personal_context_immutable",
 		"le contexte perso ne se retire ni ne se réactive")
 	errNotFound = httpx.NotFound("client_not_found", "client introuvable")
-	errDatabase = httpx.Unavailable("database_unavailable", "base de données indisponible")
+	errDatabase = httpx.ErrDatabaseUnavailable
 )
 
 // Handler porte les handlers de l'administration des clients.

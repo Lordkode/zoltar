@@ -6,8 +6,8 @@ import (
 	"testing/fstest"
 )
 
-// Les migrations embarquées sont valides, et la version minimale est dans
-// les bornes : 1 ≤ MinSchemaVersion ≤ dernière version embarquée.
+// Les migrations embarquées sont valides, et la version minimale est la
+// dernière version embarquée (MinSchemaVersion == Latest()).
 func TestEmbedded(t *testing.T) {
 	migs, err := embedded()
 	if err != nil {
