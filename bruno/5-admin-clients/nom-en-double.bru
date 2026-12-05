@@ -1,0 +1,31 @@
+meta {
+  name: POST api admin clients nom en double
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/admin/clients
+  body: json
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+body:json {
+  {
+    "name": "PERSO"
+  }
+}
+
+assert {
+  res.status: eq 409
+  res.body.error.code: eq client_name_taken
+}
+
+docs {
+  Un nom est unique sans tenir compte de la casse, retirés et contexte perso compris.
+}

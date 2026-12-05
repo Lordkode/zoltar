@@ -10,11 +10,20 @@ Pour l'instant, une api minimale en Go : `zoltar-api`, qui sert de squelette pou
 | `GET /readyz` | Postgres est joignable et son schéma assez récent (200 ; sinon 503, `schema_incompatible` si le schéma est trop ancien) |
 | `GET /auth/login` | lance la connexion Google (OIDC, PKCE S256, `state` et `nonce`) : transaction en base valable 10 min, cookie de transaction, 302 vers Google. Publique, mais 503 `schema_incompatible` sur un schéma trop ancien |
 | `GET /auth/callback` | retour de Google : session créée et 302 vers `${ZOLTAR_PUBLIC_URL}/` si l'adresse est vérifiée et égale à `ZOLTAR_ALLOWED_EMAIL` ; sinon erreur JSON (`login_state_invalid`, `login_expired`, `login_denied`, `login_id_token_invalid`, `login_email_not_verified`, `login_email_not_allowed`, `login_provider_unavailable`) |
-| `/api/...` | fermée par défaut, dans cet ordre : 503 `schema_incompatible` si le schéma est trop ancien, 401 `unauthenticated` sans session (503 `database_unavailable` si la base ne répond pas), 403 `csrf_header_missing` pour une écriture (toute méthode hors GET, HEAD, OPTIONS) sans `X-Zoltar-Request: 1`. Routes : `GET /api/me` (`{"email":"…"}`), `POST /api/logout` (204) ; toute autre : 404 `not_found` |
+| `/api/...` | fermée par défaut, dans cet ordre : 503 `schema_incompatible` si le schéma est trop ancien, 401 `unauthenticated` sans session (503 `database_unavailable` si la base ne répond pas), 403 `csrf_header_missing` pour une écriture (toute méthode hors GET, HEAD, OPTIONS) sans `X-Zoltar-Request: 1`. Routes : `GET /api/me` (`{"email":"…"}`), `POST /api/logout` (204), l'administration des clients sous `/api/admin/clients` (ci-dessous) ; toute autre : 404 `not_found` |
 | `/webhooks...` | 404 `not_found` : Zoltar ne reçoit rien de l'extérieur |
 | `GET /version` | environnement, hash d'arbre Git et commit de l'image |
 
 Sous `/api/...`, `/auth/...` et `/webhooks...`, toute erreur a la forme `{"error":{"code":"…","message":"…"}}` (code stable, message en français), produite uniquement par `internal/platform/httpx` ; une erreur non typée devient 500 `internal`, son détail ne va que dans le journal. Ailleurs (par exemple `/webhooksx` ou `POST /healthz`), les 404 et 405 du routeur standard restent en texte brut.
+
+Les clients vivent dans `noyau.clients`, jamais dans le repo : on les déclare, retire et réactive par l'api, sans toucher au code. Le contexte perso `Perso` est un client `kind = personal`, créé par la migration avec l'identifiant fixe `00000000-0000-7000-8000-000000000001` (`noyau.PersonalClientID()`), ni retirable ni réactivable. Un client est `{"id","kind","name","created_at","retired_at"}` (UUIDv7, dates RFC 3339 UTC, `retired_at` à `null` s'il est actif). Un nom est unique sans tenir compte de la casse, retirés compris : un client retiré se réactive, il ne se redéclare pas.
+
+| Route (derrière la chaîne `/api`) | Rôle |
+|---|---|
+| `GET /api/admin/clients` | `{"clients":[…]}`, retirés compris : le contexte perso d'abord, puis par nom sans tenir compte de la casse |
+| `POST /api/admin/clients` | `{"name":"…"}` (espaces de bordure retirés, 1 à 100 caractères, sans caractère de contrôle) : 201 et le client ; 400 `client_name_invalid`, 400 `invalid_body` (JSON invalide, champ inconnu, plus de 4 Kio), 409 `client_name_taken` |
+| `POST /api/admin/clients/{id}/retire` | 200 et le client, `retired_at` posé (inchangé s'il l'était déjà) ; 409 `personal_context_immutable` pour le perso, 404 `client_not_found` |
+| `POST /api/admin/clients/{id}/reactivate` | 200 et le client, `retired_at` à `null` ; mêmes erreurs |
 
 La session vit dans `noyau.sessions` : identifiant aléatoire de 256 bits dans un cookie `__Host-zoltar_session` (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, sans `Domain`, dans tous les environnements), dont la base ne garde que le SHA-256 ; 12 h glissantes, 7 jours au plus. Seul l'ID token de Google sert, puis il est jeté. En local sur `http://localhost`, les cookies `__Host-` et `Secure` ne sont acceptés que par un navigateur qui traite `localhost` comme un contexte sécurisé (Chrome, Firefox).
 

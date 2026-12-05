@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin clients retire
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/admin/clients/{{clientId}}/retire
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.retired_at: isString
+}
+
+docs {
+  Retire le client déclaré juste avant (`clientId`). Rejouer ne change rien : `retired_at` garde sa première valeur.
+}

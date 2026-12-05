@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin clients retire perso
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/admin/clients/00000000-0000-7000-8000-000000000001/retire
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 409
+  res.body.error.code: eq personal_context_immutable
+}
+
+docs {
+  Le contexte perso ne se retire ni ne se réactive.
+}
