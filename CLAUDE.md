@@ -12,15 +12,23 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`, `/auth/login`, `/auth/callback`, `/api/`) ;
   `/readyz`, `/auth` et `/api` en 503 `schema_incompatible` sous `migrations.MinSchemaVersion` ; `/api` fermée par
   défaut (schéma → session → anti-CSRF `X-Zoltar-Request: 1` sur les écritures), session dans le contexte,
-  `GET /api/me`, `POST /api/logout`, `GET`/`POST /api/admin/clients`, `POST /api/admin/clients/{id}/retire`
-  et `…/reactivate` ; `/webhooks` en 404
+  `GET /api/me`, `POST /api/logout`, `GET /api/flags`, `GET`/`POST /api/admin/clients`,
+  `POST /api/admin/clients/{id}/retire` et `…/reactivate`, `GET /api/admin/modules`,
+  `POST /api/admin/modules/{module}/enable|disable`, `GET /api/admin/flags`, `POST /api/admin/flags/{name}/enable|disable` ;
+  `/api/<brique>/` (type `Brick`) derrière l'interrupteur, après la chaîne : 503 `module_disabled` brique éteinte ;
+  `/webhooks` en 404
 - `internal/platform/` : technique, sans domaine ; `httpx` est l'unique traducteur d'erreurs typées en JSON
   `{"error":{"code","message"}}`
 - `internal/noyau/` : module noyau ; paquet public (ports `Sessions` et `Access`, `NewAccess`, `WithSession`,
-  `SessionFrom` ; `Clients` (lecture, retirés compris), `Admin`, `NewClients`, `PersonalClientID()`), détails sous
-  `internal/noyau/internal/` : `access` (OIDC Google, tables `noyau.oauth_transactions` et `noyau.sessions`,
-  identifiants hachés, horloge injectée), `clients` (domaine pur, horloge et UUIDv7 injectés), `clientsdb` (pgx,
-  `noyau.clients`) et `admin` (HTTP `/api/admin/clients`)
+  `SessionFrom` ; `Clients` (lecture, retirés compris), `Admin`, `NewClients`, `NewAdmin`, `PersonalClientID()` ;
+  `Flag`, ports `Flags` et `Modules`, `Brick`, `NewSwitches` (registre déclaré par `cmd`), `RequireFlag`
+  (404 `feature_disabled`)), détails sous `internal/noyau/internal/` : `access` (OIDC Google, tables
+  `noyau.oauth_transactions` et `noyau.sessions`, identifiants hachés, horloge injectée), `clients` (domaine pur,
+  horloge et UUIDv7 injectés), `clientsdb` (pgx, `noyau.clients`), `switches` (domaine pur : registre, absent →
+  désactivé, cache de 5 s, horloge injectée), `switchesdb` (pgx, `noyau.modules` et `noyau.flags`) et `admin`
+  (HTTP `/api/admin/...` et `GET /api/flags`)
+- `internal/cockpit/` : brique cockpit ; paquet public (`Name`, flag `Preview` = `cockpit_preview`, `Flags()`,
+  `Routes`), enregistré par `cmd` ; n'importe que le paquet public du noyau et `platform`
 - `internal/platform/pgtest/` : base temporaire migrée pour les tests d'intégration (réservé aux tests)
 - `internal/archtest/` : test d'architecture (AD-1) ; noyau n'importe aucune brique, une brique aucune autre,
   platform aucun module, personne le `internal/` d'un autre module, seul `cmd` importe `httpapi`,

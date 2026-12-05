@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin modules finance disable (inconnue)
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/admin/modules/finance/disable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 404
+  res.body.error.code: eq module_not_found
+}
+
+docs {
+  Seules les briques déclarées dans le code existent : 404 `module_not_found`.
+}

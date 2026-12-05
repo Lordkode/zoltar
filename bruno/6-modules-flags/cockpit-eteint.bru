@@ -1,0 +1,24 @@
+meta {
+  name: GET api cockpit preview (brique éteinte)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/cockpit/preview
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 503
+  res.body.error.code: eq module_disabled
+}
+
+docs {
+  Brique éteinte : 503 `module_disabled`, quelle que soit la route du cockpit.
+}

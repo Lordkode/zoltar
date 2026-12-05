@@ -1,0 +1,24 @@
+meta {
+  name: GET api flags
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/flags
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.flags.cockpit_preview: isBoolean
+}
+
+docs {
+  État des flags pour la navigation du front : `{"flags":{"<nom>":true|false}}`. L'api reste seule juge sur chaque route.
+}

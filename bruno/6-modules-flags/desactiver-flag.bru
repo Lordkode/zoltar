@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin flags cockpit_preview disable
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/admin/flags/cockpit_preview/disable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.enabled: eq false
+}
+
+docs {
+  Désactive le flag, comme sur une base neuve.
+}

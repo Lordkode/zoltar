@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin modules cockpit disable
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/admin/modules/cockpit/disable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.enabled: eq false
+}
+
+docs {
+  Éteint la brique cockpit : en 5 s au plus, `/api/cockpit/...` répond 503 `module_disabled`, tandis que `/api/admin`, `/api/me` et `/api/flags` restent servis. Rejouer ne change rien.
+}
