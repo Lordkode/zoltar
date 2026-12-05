@@ -1036,31 +1036,31 @@ afin d'utiliser le cockpit dans mon navigateur sans un deuxième artefact à dé
 **And** une ADR « build du front embarqué » amende ADR-0001 et ADR-0002, et le `CLAUDE.md` est mis à jour
 **And** la page servie se limite à une coquille : redirection vers la connexion si `GET /api/me` répond 401, sinon une page vide
 
-### Story 6.2 : Écran de connexion et de déconnexion (à détailler)
+### Story 6.2 : Écran de connexion et de déconnexion
 
 À détailler à partir des pages Claude Design. API utilisée : story 1.4.
 
-### Story 6.3 : Écran d'administration (à détailler)
+### Story 6.3 : Écran d'administration
 
 Clients, sources, connexion OAuth, interrupteur et flags. À détailler à partir des pages Claude Design. API utilisée : stories 1.5, 1.6 et 2.1.
 
-### Story 6.4 : Cockpit du matin (à détailler)
+### Story 6.4 : Cockpit du matin
 
 Calls, avertissement des sources en échec, proposition avec ses raisons, ajustement, validation, changements, réouverture, journées à clôturer d'abord. La phrase française de chaque raison est rendue à un seul endroit du front (AD-20). À détailler à partir des pages Claude Design. API utilisée : stories 2.6, 2.7, 4.3 à 4.5 et 5.4.
 
-### Story 6.5 : Sujets par client et synchro à la demande (à détailler)
+### Story 6.5 : Sujets par client et synchro à la demande
 
 Vue par client, création et écartement d'un sujet manuel, synchro à la demande. À détailler à partir des pages Claude Design. API utilisée : stories 2.3 et 3.1 à 3.3.
 
-### Story 6.6 : Bilan du soir (à détailler)
+### Story 6.6 : Bilan du soir
 
 Marquage et annulation, découvert en retard, imprévus, clôture. À détailler à partir des pages Claude Design. API utilisée : stories 5.1 à 5.3.
 
-### Story 6.7 : Journal et mesures (à détailler)
+### Story 6.7 : Journal et mesures
 
 À détailler à partir des pages Claude Design. API utilisée : stories 5.5 et 5.6.
 
-### Story 6.8 : Réglages et jours non travaillés (à détailler)
+### Story 6.8 : Réglages et jours non travaillés
 
 À détailler à partir des pages Claude Design. API utilisée : stories 2.4 et 4.1.
 
