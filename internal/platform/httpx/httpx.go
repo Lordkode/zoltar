@@ -12,6 +12,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 )
 
 // Kind est le genre d'une erreur typée ; il fixe le statut HTTP.
@@ -73,6 +74,19 @@ func BadRequest(code, message string) *Error { return &Error{KindBadRequest, cod
 // BadGateway construit une erreur 502 : un service amont (fournisseur OIDC…)
 // a échoué.
 func BadGateway(code, message string) *Error { return &Error{KindBadGateway, code, message} }
+
+// Erreurs transverses : un seul code, un seul message, quelle que soit la
+// route qui les renvoie. Partagées, elles se comparent avec errors.Is ; ne
+// jamais modifier leurs champs.
+var (
+	ErrDatabaseUnavailable = Unavailable("database_unavailable", "base de données indisponible")
+	ErrNotFound            = NotFound("not_found", "ressource introuvable")
+	ErrUnauthenticated     = Unauthenticated("unauthenticated", "session requise : se connecter")
+)
+
+// DBTimeout borne les requêtes en base d'un appel HTTP (contrôle de schéma,
+// session, interrupteur, flag, administration).
+const DBTimeout = 2 * time.Second
 
 // Réponse d'une erreur non typée : rien de l'erreur d'origine n'en sort.
 const (

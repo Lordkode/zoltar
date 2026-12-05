@@ -16,12 +16,16 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
   `POST /api/admin/clients/{id}/retire` et `…/reactivate`, `GET /api/admin/modules`,
   `POST /api/admin/modules/{module}/enable|disable`, `GET /api/admin/flags`, `POST /api/admin/flags/{name}/enable|disable` ;
   `/api/<brique>/` (type `Brick`) derrière l'interrupteur, après la chaîne : 503 `module_disabled` brique éteinte ;
-  `/webhooks` en 404
+  `/webhooks` en 404 ; les routes du noyau sous `/api` sont la seule table `coreRoutes`, dont `CoreAPIPrefixes()`
+  tire les préfixes : un test de `cmd` exige que chacun soit un nom réservé (`noyau.ReservedBrickNames()`)
 - `internal/platform/` : technique, sans domaine ; `httpx` est l'unique traducteur d'erreurs typées en JSON
-  `{"error":{"code","message"}}`
+  `{"error":{"code","message"}}` et porte le catalogue des erreurs transverses (`ErrDatabaseUnavailable`,
+  `ErrNotFound`, `ErrUnauthenticated`, à réutiliser plutôt que reconstruire) et `DBTimeout` (2 s, requêtes en base
+  d'un appel HTTP) ; tout code d'erreur construit avec `httpx` doit figurer dans le README (vérifié par test)
 - `internal/noyau/` : module noyau ; paquet public (ports `Sessions` et `Access`, `NewAccess`, `WithSession`,
-  `SessionFrom` ; `Clients` (lecture, retirés compris), `Admin`, `NewClients`, `NewAdmin`, `PersonalClientID()` ;
-  `Flag`, ports `Flags` et `Modules`, `Brick`, `NewSwitches` (registre déclaré par `cmd`), `RequireFlag`
+  `SessionFrom`, `LoginBudget` (5 s pour tout `/auth/callback`, tenu sous le budget d'arrêt par test) ; `Clients`
+  (lecture, retirés compris), `Admin`, `NewClients`, `NewAdmin`, `PersonalClientID()` ; `Flag`, ports `Flags` et
+  `Modules`, `Brick`, `NewSwitches` (registre déclaré par `cmd`), `ReservedBrickNames()`, `RequireFlag`
   (404 `feature_disabled`)), détails sous `internal/noyau/internal/` : `access` (OIDC Google, tables
   `noyau.oauth_transactions` et `noyau.sessions`, identifiants hachés, horloge injectée), `clients` (domaine pur,
   horloge et UUIDv7 injectés), `clientsdb` (pgx, `noyau.clients`), `switches` (domaine pur : registre, absent →

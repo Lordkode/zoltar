@@ -71,6 +71,13 @@ type SwitchesService struct {
 	http *admin.Switches
 }
 
+// ReservedBrickNames renvoie, triés, les noms qu'aucune brique ne peut prendre
+// parce que /api/<nom> appartient ou appartiendra au noyau (sync et noyau
+// n'ont pas encore de route). NewSwitches refuse une brique qui en porte un.
+func ReservedBrickNames() []string {
+	return switches.Reserved()
+}
+
 // NewSwitches construit les interrupteurs et les flags à partir du registre :
 // les briques déclarées par cmd, avec leurs flags, et les flags du noyau.
 // Seuls ces noms existent pour l'api ; un nom invalide ou en double est une
@@ -149,11 +156,11 @@ func (s *SwitchesService) FrontFlags(w http.ResponseWriter, r *http.Request) { s
 // Erreurs du contrôle de flag.
 var (
 	errFeatureDisabled  = httpx.NotFound("feature_disabled", "fonctionnalité désactivée")
-	errSwitchesDatabase = httpx.Unavailable("database_unavailable", "base de données indisponible")
+	errSwitchesDatabase = httpx.ErrDatabaseUnavailable
 )
 
 // checkTimeout borne la lecture d'un flag.
-const checkTimeout = 2 * time.Second
+const checkTimeout = httpx.DBTimeout
 
 // RequireFlag ne laisse passer vers next que si le flag f est activé : sinon
 // 404 feature_disabled, comme si la route n'existait pas. Une panne donne 503

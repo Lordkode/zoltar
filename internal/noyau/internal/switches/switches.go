@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sync"
@@ -83,9 +84,17 @@ type Status struct {
 var validName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // reserved sont les noms qu'aucune brique ne peut prendre : la brique est
-// montée sous /api/<nom>/, et ces préfixes appartiennent au noyau.
+// montée sous /api/<nom>/, et ces préfixes appartiennent au noyau. admin,
+// flags, me et logout portent des routes montées (vérifié par test dans
+// cmd/zoltar-api) ; sync et noyau n'en portent pas encore et sont gardés
+// pour des routes du noyau à venir.
 var reserved = map[string]bool{
 	"admin": true, "flags": true, "me": true, "logout": true, "sync": true, "noyau": true,
+}
+
+// Reserved renvoie les noms réservés, triés.
+func Reserved() []string {
+	return slices.Sorted(maps.Keys(reserved))
 }
 
 // Service applique les règles du domaine sur le stockage, avec le cache.

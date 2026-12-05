@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"time"
+	"slices"
+	"strings"
 
 	"github.com/Lordkode/zoltar/internal/buildinfo"
 	"github.com/Lordkode/zoltar/internal/noyau"
@@ -28,14 +29,19 @@ type SchemaReader interface {
 
 // Erreurs de la chaîne /api et des chemins fermés.
 var (
-	errUnauthenticated = httpx.Unauthenticated("unauthenticated", "session requise : se connecter")
+	errUnauthenticated = httpx.ErrUnauthenticated
 	errCSRFMissing     = httpx.Forbidden("csrf_header_missing",
 		"en-tête X-Zoltar-Request: 1 requis pour toute écriture")
-	errNotFound            = httpx.NotFound("not_found", "ressource introuvable")
-	errDatabaseUnavailable = httpx.Unavailable("database_unavailable", "base de données indisponible")
-	errModuleDisabled      = httpx.Unavailable("module_disabled",
-		"brique éteinte : la rallumer par POST /api/admin/modules/{module}/enable")
+	errNotFound            = httpx.ErrNotFound
+	errDatabaseUnavailable = httpx.ErrDatabaseUnavailable
 )
+
+// moduleDisabled est l'erreur d'une brique éteinte : le message dit comment
+// rallumer cette brique-là.
+func moduleDisabled(name string) *httpx.Error {
+	return httpx.Unavailable("module_disabled",
+		"brique éteinte : la rallumer par POST /api/admin/modules/"+name+"/enable")
+}
 
 // Brick est une brique montée sous /api/<Name>/, derrière son interrupteur.
 // Routes reçoit les chemins complets (/api/<Name>/...).
@@ -56,13 +62,8 @@ type Brick struct {
 //     mais derrière le contrôle de schéma (503 schema_incompatible).
 //   - /api/...     : fermée par défaut, dans cet ordre (NFR-1) : schéma trop
 //     ancien (503 schema_incompatible), pas de session (401 unauthenticated),
-//     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Routes :
-//     GET /api/me, POST /api/logout, GET /api/flags, GET et POST
-//     /api/admin/clients, POST /api/admin/clients/{id}/retire et
-//     …/reactivate, GET /api/admin/modules, POST
-//     /api/admin/modules/{module}/enable et …/disable, GET /api/admin/flags,
-//     POST /api/admin/flags/{name}/enable et …/disable ; toute autre :
-//     404 not_found.
+//     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Routes du
+//     noyau : la table coreRoutes ; toute autre : 404 not_found.
 //   - /api/<brique>/... : après la chaîne /api, 503 module_disabled si la
 //     brique est éteinte (503 database_unavailable si l'interrupteur est
 //     illisible), puis les routes de la brique. Tout le reste de /api est
@@ -78,7 +79,7 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 	})
 
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), httpx.DBTimeout)
 		defer cancel()
 		if err := db.Ping(ctx); err != nil {
 			log.Warn("readyz : base injoignable", "err", err)
@@ -107,19 +108,9 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 		httpx.WriteError(w, log, errNotFound)
 	})
 	routes := http.NewServeMux()
-	routes.HandleFunc("GET /api/me", access.Me)
-	routes.HandleFunc("POST /api/logout", access.Logout)
-	routes.HandleFunc("GET /api/admin/clients", admin.ListClients)
-	routes.HandleFunc("POST /api/admin/clients", admin.DeclareClient)
-	routes.HandleFunc("POST /api/admin/clients/{id}/retire", admin.RetireClient)
-	routes.HandleFunc("POST /api/admin/clients/{id}/reactivate", admin.ReactivateClient)
-	routes.HandleFunc("GET /api/admin/modules", admin.ListModules)
-	routes.HandleFunc("POST /api/admin/modules/{module}/enable", admin.EnableModule)
-	routes.HandleFunc("POST /api/admin/modules/{module}/disable", admin.DisableModule)
-	routes.HandleFunc("GET /api/admin/flags", admin.ListFlags)
-	routes.HandleFunc("POST /api/admin/flags/{name}/enable", admin.EnableFlag)
-	routes.HandleFunc("POST /api/admin/flags/{name}/disable", admin.DisableFlag)
-	routes.HandleFunc("GET /api/flags", admin.FrontFlags)
+	for _, c := range coreRoutes {
+		routes.HandleFunc(c.method+" "+c.path, c.handler(access, admin))
+	}
 	for _, b := range bricks {
 		h := moduleGate(modules, b.Name, log, b.Routes)
 		routes.Handle("/api/"+b.Name, h)
@@ -137,9 +128,50 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 	return mux
 }
 
+// coreRoute est une route du noyau sous /api. handler choisit la méthode à
+// appeler : la table se lit sans instance, ce qui permet d'en déduire les
+// préfixes (CoreAPIPrefixes).
+type coreRoute struct {
+	method, path string
+	handler      func(noyau.Access, noyau.Admin) http.HandlerFunc
+}
+
+// coreRoutes est la seule liste des routes du noyau sous /api : NewHandler
+// les monte, CoreAPIPrefixes en tire les noms que les briques ne peuvent pas
+// prendre.
+var coreRoutes = []coreRoute{
+	{"GET", "/api/me", func(a noyau.Access, _ noyau.Admin) http.HandlerFunc { return a.Me }},
+	{"POST", "/api/logout", func(a noyau.Access, _ noyau.Admin) http.HandlerFunc { return a.Logout }},
+	{"GET", "/api/admin/clients", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ListClients }},
+	{"POST", "/api/admin/clients", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DeclareClient }},
+	{"POST", "/api/admin/clients/{id}/retire", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.RetireClient }},
+	{"POST", "/api/admin/clients/{id}/reactivate", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ReactivateClient }},
+	{"GET", "/api/admin/modules", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ListModules }},
+	{"POST", "/api/admin/modules/{module}/enable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.EnableModule }},
+	{"POST", "/api/admin/modules/{module}/disable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DisableModule }},
+	{"GET", "/api/admin/flags", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ListFlags }},
+	{"POST", "/api/admin/flags/{name}/enable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.EnableFlag }},
+	{"POST", "/api/admin/flags/{name}/disable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DisableFlag }},
+	{"GET", "/api/flags", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.FrontFlags }},
+}
+
+// CoreAPIPrefixes renvoie, triés et sans doublon, les premiers segments des
+// routes du noyau sous /api (me, logout, admin, flags) : une brique montée
+// sous l'un d'eux masquerait une route du noyau.
+func CoreAPIPrefixes() []string {
+	var out []string
+	for _, c := range coreRoutes {
+		seg, _, _ := strings.Cut(strings.TrimPrefix(c.path, "/api/"), "/")
+		out = append(out, seg)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // SchemaCheckTimeout borne le contrôle du schéma qui précède le parcours de
-// connexion (schemaOnly).
-const SchemaCheckTimeout = 2 * time.Second
+// connexion (schemaOnly). Il suit httpx.DBTimeout : relever ce délai commun
+// allonge aussi la connexion (TestTimeBudgets dans cmd/zoltar-api).
+const SchemaCheckTimeout = httpx.DBTimeout
 
 // schemaOnly ne laisse passer vers next que sur un schéma compatible.
 func schemaOnly(gate *schemaGate, log *slog.Logger, next http.Handler) http.Handler {
@@ -161,7 +193,7 @@ func schemaOnly(gate *schemaGate, log *slog.Logger, next http.Handler) http.Hand
 // database_unavailable, jamais une ouverture.
 func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), httpx.DBTimeout)
 		defer cancel()
 		if err := gate.check(ctx, log); err != nil {
 			httpx.WriteError(w, log, err)
@@ -191,8 +223,9 @@ func closedAPI(gate *schemaGate, sessions noyau.Sessions, log *slog.Logger, next
 // ouverture. Placé après la chaîne /api : seule une session
 // authentifiée apprend qu'une brique est éteinte.
 func moduleGate(modules noyau.Modules, name string, log *slog.Logger, next http.Handler) http.Handler {
+	errDisabled := moduleDisabled(name)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), httpx.DBTimeout)
 		on, err := modules.Enabled(ctx, name)
 		cancel()
 		switch {
@@ -202,7 +235,7 @@ func moduleGate(modules noyau.Modules, name string, log *slog.Logger, next http.
 			log.Error("lecture de l'interrupteur impossible", "module", name, "err", err)
 			httpx.WriteError(w, log, errDatabaseUnavailable)
 		case !on:
-			httpx.WriteError(w, log, errModuleDisabled)
+			httpx.WriteError(w, log, errDisabled)
 		default:
 			next.ServeHTTP(w, r)
 		}

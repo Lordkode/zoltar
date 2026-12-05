@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -189,3 +190,33 @@ func TestTimeBudgets(t *testing.T) {
 		t.Errorf("budget d'arrêt %v ≥ délai de docker stop %v", shutdownBudget, dockerStopGrace)
 	}
 }
+
+// Chaque route du noyau sous /api porte un nom réservé : une brique homonyme
+// est refusée par NewSwitches au lieu de partager le préfixe du noyau (elle
+// prendrait les méthodes et sous-chemins qu'il ne sert pas) (rétrospective de
+// l'epic 1, F3). Une réservation sans route (sync, noyau) reste permise.
+func TestCoreRoutesReserved(t *testing.T) {
+	reserved := noyau.ReservedBrickNames()
+	prefixes := httpapi.CoreAPIPrefixes()
+	if len(prefixes) == 0 {
+		t.Fatal("aucune route du noyau sous /api")
+	}
+	for _, p := range prefixes {
+		// Un préfixe hors de la forme d'un nom (chemin hors /api/, segment vide
+		// ou joker {x}) échapperait à la comparaison.
+		if !validBrickName.MatchString(p) {
+			t.Errorf("route du noyau au premier segment %q : nom attendu (%s)", p, validBrickName)
+		}
+		if !slices.Contains(reserved, p) {
+			t.Errorf("route du noyau /api/%s sans nom réservé (noyau.ReservedBrickNames) : %v", p, reserved)
+		}
+	}
+	for _, b := range mountedBricks(nil, slog.New(slog.DiscardHandler)) {
+		if slices.Contains(prefixes, b.Name) {
+			t.Errorf("brique %q montée sous une route du noyau", b.Name)
+		}
+	}
+}
+
+// validBrickName reprend la forme d'un nom de brique (migration 0004).
+var validBrickName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)

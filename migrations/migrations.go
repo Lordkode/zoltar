@@ -31,8 +31,9 @@ import (
 )
 
 // MinSchemaVersion est la plus petite version de schéma que ce binaire accepte.
-// Tenue à la main : en général la dernière migration, puisqu'un expand sert dès
-// la release qui l'apporte. Elle ne dépasse jamais Latest() (vérifié par test).
+// Tenue à la main : la dernière migration, puisqu'un expand sert dès la release
+// qui l'apporte. Le test exige MinSchemaVersion == Latest() ; une valeur plus
+// basse voulue (migration dont le binaire n'a pas besoin) doit modifier ce test.
 const MinSchemaVersion = 4
 
 // lockKey identifie le verrou consultatif qui sérialise les migrate

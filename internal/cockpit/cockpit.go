@@ -46,4 +46,4 @@ func Routes(flags noyau.Flags, log *slog.Logger) http.Handler {
 	return mux
 }
 
-var errNotFound = httpx.NotFound("not_found", "ressource introuvable")
+var errNotFound = httpx.ErrNotFound
