@@ -29,3 +29,6 @@ shellcheck:
 
 smoke:
 	scripts/smoke.sh
+
+run:   ## api locale : Postgres zoltar-local-db, migrate puis serve, variables de .env
+	scripts/run-local.sh

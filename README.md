@@ -30,6 +30,8 @@ make check                            # gofmt, vet, golangci-lint, tests, db-tes
 ```
 Le schéma n'est modifié que par `zoltar-api migrate` (fichiers `migrations/NNNN_nom.sql`, ADR-0006), lancée par le déploiement entre la sauvegarde et le démarrage ; `serve` ne migre jamais. `make db-tests` lance les tests d'intégration contre un `postgres:18` jetable.
 
+`make run` lance l'api sur le poste comme en prod (`migrate` puis `serve`), avec un Postgres local dans le conteneur `zoltar-local-db` (gardé entre deux lancements ; `docker rm -f zoltar-local-db` pour repartir de zéro). Les variables viennent de `.env` à la racine, jamais commité : `ZOLTAR_ENV=local`, `ZOLTAR_API_PORT`, `ZOLTAR_PUBLIC_URL=http://localhost:8080`, `ZOLTAR_ALLOWED_EMAIL`, le client OAuth de connexion (un client « Application Web » dédié, avec l'URI de retour `http://localhost:8080/auth/callback`) et `PG*` (`PGHOST=127.0.0.1`, `PGPORT` publié par le conteneur). Connexion : `http://localhost:8080/auth/login`, puis `http://localhost:8080/api/me`.
+
 `make smoke` construit l'image, la lance avec un Postgres jetable, vérifie les routes, `migrate` sur base vide, l'arrêt propre et le comportement base coupée, puis supprime tout.
 
 ## CI
