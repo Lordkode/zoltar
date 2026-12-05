@@ -6,3 +6,12 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-1-1-sous-commandes-explicites.md`
   summary: Faire citer l'ADR-0006 par la règle non négociable « Contrat avec zoltar-infra » de `CLAUDE.md` (rejet des sous-commandes inconnues avec le code 2, `serve` ne migre jamais, variables par sous-commande).
   evidence: Seule la ligne de l'arborescence de `CLAUDE.md` mentionne le rejet ; un agent pourrait réintroduire un repli vers le serveur sans enfreindre aucune règle listée. Toute modification de `CLAUDE.md` est réservée à l'humain dans ce workflow.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-2-migrations-hors-du-demarrage.md`
+  summary: Permettre des migrations hors transaction (`CREATE INDEX CONCURRENTLY`, par exemple avec un marqueur `-- zoltar:no-transaction`) et rejeter BEGIN/COMMIT dans les fichiers.
+  evidence: Chaque fichier tourne dans une transaction (`applyOne`) ; un *expand* d'index sur une table en service en aura besoin. Sévérité medium, non vérifiée tant qu'aucune migration ne le demande.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-2-migrations-hors-du-demarrage.md`
+  summary: Détecter la dérive des migrations déjà appliquées (nom et sha256 du SQL comparés à la table `schema_migrations`).
+  evidence: `apply` saute toute version ≤ `from` sans contrôle ; un fichier modifié ou renuméroté après son application en staging ferait diverger staging et prod sans signal.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-2-migrations-hors-du-demarrage.md`
+  summary: Ajouter aux règles non négociables de `CLAUDE.md` que seule `migrate` modifie le schéma (`serve` ne migre jamais) et que les migrations suivent expand/contract.
+  evidence: Seule l'arborescence de `CLAUDE.md` le mentionne ; c'est un fichier de contexte d'agent, réservé à l'humain.
