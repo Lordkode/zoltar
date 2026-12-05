@@ -1,0 +1,20 @@
+meta {
+  name: GET api route inconnue avec session
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/inconnue
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 404
+  res.body.error.code: eq not_found
+}

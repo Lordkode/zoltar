@@ -32,6 +32,8 @@ Le schéma n'est modifié que par `zoltar-api migrate` (fichiers `migrations/NNN
 
 `make run` lance l'api sur le poste comme en prod (`migrate` puis `serve`), avec un Postgres local dans le conteneur `zoltar-local-db` (gardé entre deux lancements ; `docker rm -f zoltar-local-db` pour repartir de zéro). Les variables viennent de `.env` à la racine, jamais commité : `ZOLTAR_ENV=local`, `ZOLTAR_API_PORT`, `ZOLTAR_PUBLIC_URL=http://localhost:8080`, `ZOLTAR_ALLOWED_EMAIL`, le client OAuth de connexion (un client « Application Web » dédié, avec l'URI de retour `http://localhost:8080/auth/callback`) et `PG*` (`PGHOST=127.0.0.1`, `PGPORT` publié par le conteneur). Connexion : `http://localhost:8080/auth/login`, puis `http://localhost:8080/api/me`.
 
+`bruno/` est une collection [Bruno](https://www.usebruno.com) des routes de l'api : l'ouvrir avec « Open Collection » (pas « Import »), choisir l'environnement `local`, et coller dans sa variable secrète `sessionId` la valeur du cookie `__Host-zoltar_session` copiée depuis le navigateur après la connexion. La valeur secrète reste dans Bruno, jamais dans le repo.
+
 `make smoke` construit l'image, la lance avec un Postgres jetable, vérifie les routes, `migrate` sur base vide, l'arrêt propre et le comportement base coupée, puis supprime tout.
 
 ## CI

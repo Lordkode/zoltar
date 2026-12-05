@@ -29,6 +29,8 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `Jenkinsfile` : pipeline (Jenkins de zoltar-infra, ADR-0002) ; aiguille vers `scripts/ci.sh`
 - `scripts/ci.sh` : étapes de CI (go, lint, db-tests, promotion, image, require, release), rejouables en local
 - `scripts/smoke.sh` : smoke test de l'image (local et CI)
+- `scripts/run-local.sh` : `make run`, api locale avec les variables de `.env` (jamais commité)
+- `bruno/` : collection Bruno des routes (format `.bru`), environnement `local`, session en variable secrète
 - `_bmad/`, `.claude/skills/bmad-*` : méthode BMAD v6.12.4 (ADR-0003), générés par l'installeur,
   personnalisation dans `_bmad/custom/` uniquement
 - `docs/bmad/` : livrables BMAD (brief, PRD, architecture, stories) ; les ADR font référence

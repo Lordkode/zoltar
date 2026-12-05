@@ -1,0 +1,29 @@
+meta {
+  name: GET api me
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/me
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("renvoie l'adresse connectée", function() {
+    expect(res.getBody().email).to.include("@");
+  });
+}
+
+docs {
+  Exige la variable secrète `sessionId` de l'environnement : la valeur du cookie `__Host-zoltar_session`, copiée depuis le navigateur après `/auth/login`.
+}

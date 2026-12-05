@@ -1,0 +1,24 @@
+meta {
+  name: POST api logout sans en-tete anti-CSRF
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/logout
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 403
+  res.body.error.code: eq csrf_header_missing
+}
+
+docs {
+  Toute écriture exige `X-Zoltar-Request: 1` : la session reste valide.
+}

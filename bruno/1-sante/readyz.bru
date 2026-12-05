@@ -1,0 +1,20 @@
+meta {
+  name: GET readyz
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/readyz
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.status: eq ready
+}
+
+docs {
+  503 `schema_incompatible` tant que `migrate` n'est pas passée ; 503 `{"database":"down"}` si Postgres est arrêté.
+}
