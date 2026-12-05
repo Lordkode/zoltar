@@ -40,13 +40,24 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.Port = port
 
+	if err := DBFrom(getenv); err != nil {
+		errs = append(errs, err)
+	}
+
+	return cfg, errors.Join(errs...)
+}
+
+// DBFrom vérifie la présence des variables PG* ; c'est toute la configuration
+// de la sous-commande migrate (ADR-0006). pgx les lit lui-même : on échoue
+// seulement tôt et clairement, en citant toutes les variables manquantes.
+func DBFrom(getenv func(string) string) error {
+	var errs []error
 	for _, name := range requiredDBVars {
 		if getenv(name) == "" {
 			errs = append(errs, fmt.Errorf("%s requis", name))
 		}
 	}
-
-	return cfg, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // PortFrom lit ZOLTAR_API_PORT ; utilisé aussi par la sous-commande healthcheck,

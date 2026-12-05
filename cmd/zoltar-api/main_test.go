@@ -23,7 +23,8 @@ func TestParseCommand(t *testing.T) {
 		{"aide -h", []string{"-h"}, cmdHelp, false},
 		{"aide --help", []string{"--help"}, cmdHelp, false},
 		{"inconnue foo", []string{"foo"}, "", true},
-		{"migrate pas encore livrée", []string{"migrate"}, "", true},
+		{"migrate", []string{"migrate"}, cmdMigrate, false},
+		{"migrate avec argument en trop", []string{"migrate", "up"}, "", true},
 		{"sync pas encore livrée", []string{"sync"}, "", true},
 		{"rebuild-projections pas encore livrée", []string{"rebuild-projections"}, "", true},
 		{"chaîne vide", []string{""}, "", true},
@@ -54,13 +55,14 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
-// Couvre la matrice I/O par realMain : code de sortie, flux qui reçoit
+// Couvre la matrice I/O (stories 1.1 et 1.2) par realMain : code de sortie, flux qui reçoit
 // l'usage, et appel des seules fonctions de la sous-commande demandée. Un
-// rejet n'appelle ni serve ni health, donc ne lit aucune configuration.
+// rejet n'appelle ni serve, ni health, ni migrate, donc ne lit aucune configuration.
 func TestRealMain(t *testing.T) {
 	const (
-		serveCode  = 11
-		healthCode = 13
+		serveCode   = 11
+		healthCode  = 13
+		migrateCode = 17
 	)
 	tests := []struct {
 		name       string
@@ -68,26 +70,28 @@ func TestRealMain(t *testing.T) {
 		wantCode   int
 		wantServe  bool
 		wantHealth bool
+		wantMig    bool
 		wantStdout bool   // usage attendu sur stdout
 		wantStderr string // fragment attendu sur stderr ; vide : stderr vide
 	}{
-		{"défaut sans argument", nil, serveCode, true, false, false, ""},
-		{"serve explicite", []string{"serve"}, serveCode, true, false, false, ""},
-		{"healthcheck", []string{"healthcheck"}, healthCode, false, true, false, ""},
-		{"aide help", []string{"help"}, 0, false, false, true, ""},
-		{"aide -h", []string{"-h"}, 0, false, false, true, ""},
-		{"aide --help", []string{"--help"}, 0, false, false, true, ""},
-		{"inconnue foo", []string{"foo"}, 2, false, false, false, `"foo"`},
-		{"migrate", []string{"migrate"}, 2, false, false, false, `"migrate"`},
-		{"sync", []string{"sync"}, 2, false, false, false, `"sync"`},
-		{"rebuild-projections", []string{"rebuild-projections"}, 2, false, false, false, `"rebuild-projections"`},
-		{"serve x", []string{"serve", "x"}, 2, false, false, false, `"x"`},
-		{"healthcheck x", []string{"healthcheck", "x"}, 2, false, false, false, `"x"`},
+		{"défaut sans argument", nil, serveCode, true, false, false, false, ""},
+		{"serve explicite", []string{"serve"}, serveCode, true, false, false, false, ""},
+		{"healthcheck", []string{"healthcheck"}, healthCode, false, true, false, false, ""},
+		{"migrate", []string{"migrate"}, migrateCode, false, false, true, false, ""},
+		{"aide help", []string{"help"}, 0, false, false, false, true, ""},
+		{"aide -h", []string{"-h"}, 0, false, false, false, true, ""},
+		{"aide --help", []string{"--help"}, 0, false, false, false, true, ""},
+		{"inconnue foo", []string{"foo"}, 2, false, false, false, false, `"foo"`},
+		{"sync", []string{"sync"}, 2, false, false, false, false, `"sync"`},
+		{"rebuild-projections", []string{"rebuild-projections"}, 2, false, false, false, false, `"rebuild-projections"`},
+		{"serve x", []string{"serve", "x"}, 2, false, false, false, false, `"x"`},
+		{"healthcheck x", []string{"healthcheck", "x"}, 2, false, false, false, false, `"x"`},
+		{"migrate up", []string{"migrate", "up"}, 2, false, false, false, false, `"up"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			serveCalled, healthCalled := false, false
+			serveCalled, healthCalled, migCalled := false, false, false
 			serve := func() int {
 				if !tt.wantServe {
 					t.Errorf("serve appelée pour %q", tt.args)
@@ -102,15 +106,22 @@ func TestRealMain(t *testing.T) {
 				healthCalled = true
 				return healthCode
 			}
+			migrate := func() int {
+				if !tt.wantMig {
+					t.Errorf("migrate appelée pour %q", tt.args)
+				}
+				migCalled = true
+				return migrateCode
+			}
 
-			code := realMain(tt.args, &stdout, &stderr, serve, health)
+			code := realMain(tt.args, &stdout, &stderr, serve, health, migrate)
 
 			if code != tt.wantCode {
 				t.Errorf("code %d, %d attendu", code, tt.wantCode)
 			}
-			if serveCalled != tt.wantServe || healthCalled != tt.wantHealth {
-				t.Errorf("serve appelée : %v, health appelée : %v ; attendu %v, %v",
-					serveCalled, healthCalled, tt.wantServe, tt.wantHealth)
+			if serveCalled != tt.wantServe || healthCalled != tt.wantHealth || migCalled != tt.wantMig {
+				t.Errorf("serve appelée : %v, health : %v, migrate : %v ; attendu %v, %v, %v",
+					serveCalled, healthCalled, migCalled, tt.wantServe, tt.wantHealth, tt.wantMig)
 			}
 			if tt.wantStdout {
 				if stdout.String() != usage {

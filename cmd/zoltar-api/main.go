@@ -5,6 +5,8 @@
 //	zoltar-api healthcheck  interroge /healthz en local ; code de sortie 0 si sain.
 //	                        Utilisé par le HEALTHCHECK du Dockerfile (l'image
 //	                        distroless n'a ni shell ni curl).
+//	zoltar-api migrate      applique les migrations du schéma (PG* seules) ;
+//	                        lancée par le déploiement, jamais par serve.
 //	zoltar-api help         affiche l'usage sur la sortie standard, code 0
 //	                        (aussi -h et --help)
 //
@@ -28,17 +30,20 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Lordkode/zoltar/internal/buildinfo"
 	"github.com/Lordkode/zoltar/internal/config"
 	"github.com/Lordkode/zoltar/internal/httpapi"
+	"github.com/Lordkode/zoltar/migrations"
 )
 
 // Sous-commandes reconnues par parseCommand.
 const (
 	cmdServe       = "serve"
 	cmdHealthcheck = "healthcheck"
+	cmdMigrate     = "migrate"
 	cmdHelp        = "help"
 )
 
@@ -47,6 +52,7 @@ const usage = `usage : zoltar-api [sous-commande]
 Sous-commandes :
   serve        démarre le serveur HTTP (par défaut, sans argument)
   healthcheck  interroge /healthz en local ; code 0 si sain, 1 sinon
+  migrate      applique les migrations du schéma ; code 0 si la base est à jour
   help         affiche cette aide (aussi -h, --help)
 `
 
@@ -62,7 +68,7 @@ func parseCommand(args []string) (string, error) {
 	}
 	var cmd string
 	switch args[0] {
-	case cmdServe, cmdHealthcheck:
+	case cmdServe, cmdHealthcheck, cmdMigrate:
 		cmd = args[0]
 	case cmdHelp, "-h", "--help":
 		cmd = cmdHelp
@@ -76,15 +82,15 @@ func parseCommand(args []string) (string, error) {
 }
 
 func main() {
-	os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr, serve, healthcheck))
+	os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr, serve, healthcheck, migrate))
 }
 
 // realMain aiguille vers la sous-commande et renvoie le code de sortie.
-// serve et health sont injectées pour que les tests prouvent qu'aucune n'est
+// serve, health et migrate sont injectées pour que les tests prouvent qu'aucune n'est
 // appelée sur un rejet. Chaque sous-commande a son cas explicite : une
 // sous-commande acceptée par parseCommand mais oubliée ici est rejetée
 // (code 2) au lieu de démarrer le serveur.
-func realMain(args []string, stdout, stderr io.Writer, serve, health func() int) int {
+func realMain(args []string, stdout, stderr io.Writer, serve, health, migrate func() int) int {
 	cmd, err := parseCommand(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "zoltar-api : %v\n\n%s", err, usage)
@@ -95,6 +101,8 @@ func realMain(args []string, stdout, stderr io.Writer, serve, health func() int)
 		return serve()
 	case cmdHealthcheck:
 		return health()
+	case cmdMigrate:
+		return migrate()
 	case cmdHelp:
 		_, _ = fmt.Fprint(stdout, usage)
 		return 0
@@ -135,7 +143,7 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
-		Handler:           httpapi.NewHandler(cfg.Env, pool, log),
+		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -165,6 +173,67 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	log.Info("arrêté proprement")
+	return nil
+}
+
+// schemaReader branche la lecture de version du paquet migrations sur le pool
+// de serve (lecture seule).
+type schemaReader struct{ pool *pgxpool.Pool }
+
+func (s schemaReader) SchemaVersion(ctx context.Context) (int, error) {
+	return migrations.Version(ctx, s.pool)
+}
+
+// migrate applique les migrations embarquées ; code 1 sur erreur. Journal JSON
+// sans env : migrate ne lit que PG* (ADR-0006).
+func migrate() int {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := runMigrate(log); err != nil {
+		log.Error("migration en échec", "err", err)
+		return 1
+	}
+	return 0
+}
+
+func runMigrate(log *slog.Logger) error {
+	if err := config.DBFrom(os.Getenv); err != nil {
+		return fmt.Errorf("configuration : %w", err)
+	}
+
+	// SIGTERM annule la migration en cours : pgx interrompt la requête et sa
+	// transaction est annulée.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(connectCtx, "") // variables libpq, comme serve
+	if err != nil {
+		return fmt.Errorf("connexion postgres : %w", err)
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = conn.Close(closeCtx)
+	}()
+
+	binary := migrations.Latest()
+	log.Info("migration", "tree", buildinfo.Tree, "commit", buildinfo.Commit, "binary_version", binary)
+	from, to, err := migrations.Apply(ctx, conn)
+	if err != nil {
+		// Les migrations validées avant l'échec restent : on dit jusqu'où on est allé.
+		return fmt.Errorf("base passée de la version %d à %d avant l'échec : %w", from, to, err)
+	}
+	switch {
+	case from > binary:
+		// Cas normal après un rollback d'image : rien à faire, et surtout pas
+		// d'échec qui bloquerait le déploiement de N-1.
+		log.Warn("base plus récente que le binaire : rien appliqué", "db_version", from, "binary_version", binary)
+	case from == to:
+		log.Info("déjà à jour", "version", to)
+	default:
+		log.Info("migrations appliquées", "from", from, "to", to)
+	}
 	return nil
 }
 

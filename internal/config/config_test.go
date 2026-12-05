@@ -62,3 +62,31 @@ func TestLoadReportsAllErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestDBFrom(t *testing.T) {
+	if err := DBFrom(env(validEnv())); err != nil {
+		t.Fatalf("erreur inattendue : %v", err)
+	}
+	// Seules les PG* comptent : ZOLTAR_ENV et le port ne sont pas requis par migrate.
+	m := validEnv()
+	delete(m, "ZOLTAR_ENV")
+	delete(m, "ZOLTAR_API_PORT")
+	if err := DBFrom(env(m)); err != nil {
+		t.Fatalf("DBFrom ne doit exiger que PG* : %v", err)
+	}
+}
+
+func TestDBFromReportsAllMissing(t *testing.T) {
+	err := DBFrom(env(map[string]string{"PGHOST": "postgres"}))
+	if err == nil {
+		t.Fatal("erreur attendue")
+	}
+	for _, want := range []string{"PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("l'erreur devrait mentionner %s : %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "PGHOST") {
+		t.Errorf("PGHOST est présente, elle ne doit pas être citée : %v", err)
+	}
+}
