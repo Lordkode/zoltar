@@ -35,6 +35,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Lordkode/zoltar/internal/buildinfo"
+	"github.com/Lordkode/zoltar/internal/cockpit"
 	"github.com/Lordkode/zoltar/internal/config"
 	"github.com/Lordkode/zoltar/internal/httpapi"
 	"github.com/Lordkode/zoltar/internal/noyau"
@@ -156,9 +157,17 @@ func run(log *slog.Logger) error {
 	// Clients du noyau (story 1.5) : horloge et générateur d'UUIDv7 injectés.
 	clients := noyau.NewClients(pool, time.Now, uuid.NewV7, log)
 
+	// Interrupteurs et flags (story 1.6) : seuls les briques et les flags
+	// déclarés ici existent pour l'api. Aucune lecture en base ici.
+	switches, err := noyau.NewSwitches(pool, declaredBricks(), coreFlags(), time.Now, log)
+	if err != nil {
+		return fmt.Errorf("registre des briques et des flags : %w", err)
+	}
+
 	srv := &http.Server{
-		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
-		Handler:           httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, access, clients, log),
+		Addr: net.JoinHostPort("", strconv.Itoa(cfg.Port)),
+		Handler: httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, access,
+			noyau.NewAdmin(clients, switches), switches.Modules(), mountedBricks(switches.Flags(), log), log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -189,6 +198,23 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("arrêté proprement")
 	return nil
+}
+
+// declaredBricks renvoie les briques enregistrées auprès du noyau, avec
+// leurs flags. Une brique ajoutée ici l'est aussi dans mountedBricks (vérifié
+// par test) et a sa ligne dans noyau.modules (migration).
+func declaredBricks() []noyau.Brick {
+	return []noyau.Brick{{Name: cockpit.Name, Flags: cockpit.Flags()}}
+}
+
+// coreFlags renvoie les flags du noyau (flags de source, epic 2) : aucun pour
+// l'instant.
+func coreFlags() []noyau.Flag { return nil }
+
+// mountedBricks renvoie les routes de chaque brique, que httpapi monte sous
+// /api/<nom>/ derrière son interrupteur.
+func mountedBricks(flags noyau.Flags, log *slog.Logger) []httpapi.Brick {
+	return []httpapi.Brick{{Name: cockpit.Name, Routes: cockpit.Routes(flags, log)}}
 }
 
 // googleProvider décrit Google comme fournisseur OIDC, sans découverte
