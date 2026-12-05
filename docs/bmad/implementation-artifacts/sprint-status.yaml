@@ -40,7 +40,7 @@
 # - Prérequis zoltar-infra avant déploiement : 1.2, 1.4, 2.1, 2.5 et la tranche fine en prod
 #   (voir « Prérequis zoltar-infra » dans epics.md).
 generated: 12-05-2026 03:50
-last_updated: 12-05-2026 05:15
+last_updated: 12-05-2026 11:40
 project: zoltar
 project_key: NOKEY
 tracking_system: file-system
@@ -49,7 +49,7 @@ development_status:
   epic-1: in-progress
   1-1-sous-commandes-explicites-et-contrat-d-exécution-étendu: done
   1-2-migrations-de-schéma-hors-du-démarrage: done
-  1-3-modules-et-api-fermée-par-défaut: review
+  1-3-modules-et-api-fermée-par-défaut: done
   1-4-se-connecter-avec-google: backlog
   1-5-déclarer-et-retirer-des-clients: backlog
   1-6-interrupteur-de-module-et-flags-de-livraison: backlog
