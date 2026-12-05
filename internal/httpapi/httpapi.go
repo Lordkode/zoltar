@@ -36,7 +36,7 @@ var (
 
 // NewHandler assemble les routes. minSchema est la plus petite version de
 // schéma acceptée par le binaire ; access est le port de session et le
-// parcours de connexion du noyau.
+// parcours de connexion du noyau ; admin, l'administration des clients.
 //   - GET /healthz : le processus répond (liveness, HEALTHCHECK Docker). Ne touche pas la base.
 //   - GET /readyz  : la base est joignable et son schéma assez récent (readiness, smoke tests).
 //   - GET /version : environnement et identité de l'image.
@@ -45,9 +45,11 @@ var (
 //   - /api/...     : fermée par défaut, dans cet ordre (NFR-1) : schéma trop
 //     ancien (503 schema_incompatible), pas de session (401 unauthenticated),
 //     écriture sans X-Zoltar-Request: 1 (403 csrf_header_missing). Routes :
-//     GET /api/me, POST /api/logout ; toute autre : 404 not_found.
+//     GET /api/me, POST /api/logout, GET et POST /api/admin/clients,
+//     POST /api/admin/clients/{id}/retire et …/reactivate ; toute autre :
+//     404 not_found.
 //   - /webhooks... : 404 not_found, quelle que soit la méthode.
-func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, access noyau.Access, log *slog.Logger) http.Handler {
+func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, access noyau.Access, admin noyau.Admin, log *slog.Logger) http.Handler {
 	gate := &schemaGate{reader: schema, min: minSchema}
 	mux := http.NewServeMux()
 
@@ -87,6 +89,10 @@ func NewHandler(env string, db Pinger, schema SchemaReader, minSchema int, acces
 	routes := http.NewServeMux()
 	routes.HandleFunc("GET /api/me", access.Me)
 	routes.HandleFunc("POST /api/logout", access.Logout)
+	routes.HandleFunc("GET /api/admin/clients", admin.ListClients)
+	routes.HandleFunc("POST /api/admin/clients", admin.DeclareClient)
+	routes.HandleFunc("POST /api/admin/clients/{id}/retire", admin.RetireClient)
+	routes.HandleFunc("POST /api/admin/clients/{id}/reactivate", admin.ReactivateClient)
 	routes.Handle("/", notFound)
 	api := closedAPI(gate, access, log, routes)
 	mux.Handle("/api", api)
