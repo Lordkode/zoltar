@@ -1,15 +1,24 @@
-// Commande zoltar-api.
+// Commande zoltar-api, seul binaire de l'image (ADR-0006).
 //
-//	zoltar-api              démarre le serveur HTTP
+//	zoltar-api              démarre le serveur HTTP (équivaut à serve)
+//	zoltar-api serve        démarre le serveur HTTP
 //	zoltar-api healthcheck  interroge /healthz en local ; code de sortie 0 si sain.
 //	                        Utilisé par le HEALTHCHECK du Dockerfile (l'image
 //	                        distroless n'a ni shell ni curl).
+//	zoltar-api help         affiche l'usage sur la sortie standard, code 0
+//	                        (aussi -h et --help)
+//
+// Toute autre sous-commande, ou un argument en trop, est rejetée avec le
+// code 2, avant toute lecture de configuration : une ancienne image lancée
+// avec une sous-commande qu'elle ne connaît pas échoue au lieu de démarrer
+// un serveur.
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -26,16 +35,83 @@ import (
 	"github.com/Lordkode/zoltar/internal/httpapi"
 )
 
-func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		os.Exit(healthcheck())
-	}
+// Sous-commandes reconnues par parseCommand.
+const (
+	cmdServe       = "serve"
+	cmdHealthcheck = "healthcheck"
+	cmdHelp        = "help"
+)
 
+const usage = `usage : zoltar-api [sous-commande]
+
+Sous-commandes :
+  serve        démarre le serveur HTTP (par défaut, sans argument)
+  healthcheck  interroge /healthz en local ; code 0 si sain, 1 sinon
+  help         affiche cette aide (aussi -h, --help)
+`
+
+// errUsage signale un appel invalide : sous-commande inconnue ou argument en trop.
+var errUsage = errors.New("appel invalide")
+
+// parseCommand renvoie la sous-commande demandée par args (os.Args sans le nom
+// du programme). Fonction pure : elle ne lit ni l'environnement ni la
+// configuration, pour que le rejet ait lieu avant tout effet.
+func parseCommand(args []string) (string, error) {
+	if len(args) == 0 {
+		return cmdServe, nil
+	}
+	var cmd string
+	switch args[0] {
+	case cmdServe, cmdHealthcheck:
+		cmd = args[0]
+	case cmdHelp, "-h", "--help":
+		cmd = cmdHelp
+	default:
+		return "", fmt.Errorf("%w : sous-commande inconnue %q", errUsage, args[0])
+	}
+	if len(args) > 1 {
+		return "", fmt.Errorf("%w : argument en trop %q après %s", errUsage, args[1], args[0])
+	}
+	return cmd, nil
+}
+
+func main() {
+	os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr, serve, healthcheck))
+}
+
+// realMain aiguille vers la sous-commande et renvoie le code de sortie.
+// serve et health sont injectées pour que les tests prouvent qu'aucune n'est
+// appelée sur un rejet. Chaque sous-commande a son cas explicite : une
+// sous-commande acceptée par parseCommand mais oubliée ici est rejetée
+// (code 2) au lieu de démarrer le serveur.
+func realMain(args []string, stdout, stderr io.Writer, serve, health func() int) int {
+	cmd, err := parseCommand(args)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "zoltar-api : %v\n\n%s", err, usage)
+		return 2
+	}
+	switch cmd {
+	case cmdServe:
+		return serve()
+	case cmdHealthcheck:
+		return health()
+	case cmdHelp:
+		_, _ = fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		_, _ = fmt.Fprintf(stderr, "zoltar-api : sous-commande %q non aiguillée\n\n%s", cmd, usage)
+		return 2
+	}
+}
+
+// serve démarre le serveur avec le logger JSON ; code 1 sur erreur.
+func serve() int {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
 		log.Error("arrêt sur erreur", "err", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(log *slog.Logger) error {

@@ -287,6 +287,7 @@ Une fonctionnalité inachevée peut être cachée en prod par un flag de livrais
 - **NFR-2, lecture seule** : Zoltar ne demande aux sources des clients que des droits de lecture. Il n'y écrit jamais.
 - **NFR-3, aucune action sans validation** : hors des automatismes décidés dans ce PRD, la synchronisation (FR-3) et le report des sujets non marqués (FR-17), Zoltar n'agit jamais sans ma validation.
 - **NFR-4, aucun envoi vers l'extérieur** : Zoltar n'envoie rien automatiquement vers l'extérieur (mail, message, appel d'API en écriture).
+  - Seule exception : à la fin d'une synchro planifiée, `zoltar-api sync` envoie au service de surveillance un signal sans corps ni paramètre portant une donnée, et seulement si toutes les sources nécessaires ont été lues depuis moins d'une heure. Elle est actée par l'[ADR-0006](../../../../adr/0006-contrat-execution-etendu.md).
 - **NFR-5, contenu non fiable** : tout texte venant d'une source (titre de ticket, message Slack, invitation d'agenda, lien de connexion) est traité comme non fiable.
   - Il est affiché sans être interprété.
   - Aucune règle de Zoltar ne s'exécute à partir de son contenu.

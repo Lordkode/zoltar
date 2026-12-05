@@ -4,7 +4,8 @@ Code applicatif de Zoltar. L'api `zoltar-api` (Go) est déployée par le repo `z
 dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`).
 
 ## Arborescence
-- `cmd/zoltar-api/` : point d'entrée ; sous-commande `healthcheck` pour le HEALTHCHECK Docker
+- `cmd/zoltar-api/` : point d'entrée ; sous-commandes `serve` (par défaut) et `healthcheck` (HEALTHCHECK Docker),
+  toute autre rejetée avec le code 2 avant lecture de la configuration (ADR-0006)
 - `internal/config/` : variables d'environnement, fail-fast
 - `internal/httpapi/` : routes (`/healthz`, `/readyz`, `/version`)
 - `internal/buildinfo/` : hash d'arbre et commit, injectés par `-ldflags`
