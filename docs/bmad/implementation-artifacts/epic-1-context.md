@@ -4,7 +4,7 @@
 
 ## Goal
 
-Poser le socle d'exécution et d'accès de la brique 1 sur l'api Go existante, qui sert déjà `healthcheck`, `/healthz`, `/readyz` et `/version`. À la fin de l'epic, l'utilisateur unique se connecte avec Google et personne d'autre ne le peut. Il déclare et retire ses clients sans toucher au code, allume et éteint la brique cockpit, et bascule des flags de livraison sans redéployer. Côté exploitation, le binaire rejette les sous-commandes inconnues, les migrations ont lieu hors du démarrage et le serveur refuse de servir l'API sur un schéma trop ancien. L'API est fermée par défaut et les modules suivent un découpage vérifié par test. Tous les epics suivants s'appuient sur ce socle.
+Poser le socle d'exécution et d'accès de la brique 1 sur l'api Go existante, qui sert déjà `healthcheck`, `/healthz`, `/readyz` et `/version`. À la fin de l'epic, l'utilisateur unique se connecte avec Google et personne d'autre ne le peut. Il déclare et retire ses clients sans toucher au code, allume et éteint la brique cockpit, et bascule des flags de livraison sans redéployer. Côté exploitation, le binaire rejette les sous-commandes inconnues (contrat d'exécution étendu, désormais acté par l'ADR-0006), les migrations ont lieu hors du démarrage et le serveur refuse de servir l'API sur un schéma trop ancien. L'API est fermée par défaut et les modules suivent un découpage vérifié par test. Tous les epics suivants s'appuient sur ce socle.
 
 ## Stories
 
@@ -21,7 +21,7 @@ Poser le socle d'exécution et d'accès de la brique 1 sur l'api Go existante, q
 - **Clients** : on en déclare un par son nom, sans changer le code, et on peut le retirer. Le retrait est réversible : la synchro s'arrête mais le nom et le journal restent. Les noms de clients vivent en base, jamais dans le repo.
 - **Interrupteur de brique** : on l'éteint sans redéploiement. Brique éteinte, elle est inaccessible et aucune source n'est lue pour elle. La rallumer ne demande que de rebasculer l'interrupteur.
 - **Flags de livraison** : ils cachent en prod une fonctionnalité inachevée. Seul l'utilisateur les bascule, sans redéploiement. On les teste de bout en bout (désactivé en prod, activable en staging), puis on les retire du code quand la fonctionnalité est stable.
-- **Aucune sortie vers l'extérieur** : Zoltar n'envoie rien et n'appelle aucune API en écriture. Une seule exception existe : le signal de surveillance sans contenu envoyé par `sync`. Cette exception doit être actée par une ADR, et l'exigence correspondante du PRD (NFR-4) doit être mise à jour pour y renvoyer (story 1.1).
+- **Aucune sortie vers l'extérieur** : Zoltar n'envoie rien et n'appelle aucune API en écriture. Unique exception, actée par l'ADR-0006 : le signal de surveillance sans corps ni paramètre porteur de donnée, envoyé par `sync` à `ZOLTAR_MONITOR_URL` seulement si toutes les sources nécessaires ont été lues depuis moins d'une heure. Toute autre sortie exige une nouvelle ADR.
 - **Staging** : uniquement des comptes de test, aucune donnée de client.
 - **Contrat d'image avec zoltar-infra** :
   - variables requises sans valeur de repli (fail-fast) ;
@@ -33,10 +33,16 @@ Poser le socle d'exécution et d'accès de la brique 1 sur l'api Go existante, q
 
 ## Technical Decisions
 
-- **Sous-commandes** : `zoltar-api` est le seul binaire.
-  - Sans argument ou avec `serve`, il démarre le serveur. `healthcheck` est inchangée et ne requiert que `ZOLTAR_API_PORT`.
-  - Un argument inconnu affiche l'usage sur stderr et sort avec le code 2, sans lire la configuration ni ouvrir de connexion. Ce rejet doit être livré **avant** toute image qui introduit `migrate` ou `sync`.
-  - Chaque sous-commande a sa propre fonction de chargement des variables (modèle : `config.PortFrom`). Par exemple, `migrate` ne lit que `PG*`.
+- **Contrat d'exécution (ADR-0006, amende ADR-0001)** : une image, un binaire `zoltar-api`, des sous-commandes explicites.
+  - `serve` (défaut sans argument), `healthcheck`, puis `migrate` (1.2), `sync` et `rebuild-projections` (epics suivants) ; `help`, `-h`, `--help` : usage sur stdout, code 0.
+  - Sous-commande inconnue ou argument en trop : usage sur stderr, code 2, avant toute lecture de configuration, connexion ou log (livré par 1.1, préalable à toute image contenant `migrate` ou `sync`).
+  - Chaque sous-commande s'arrête proprement sur SIGTERM dans le délai de l'ADR-0001.
+  - Variables par sous-commande, chacune avec sa fonction de chargement (modèle : `config.PortFrom`) ; une variable n'entre dans le code qu'avec la story qui s'en sert :
+    - `healthcheck` : `ZOLTAR_API_PORT` ;
+    - `migrate`, `rebuild-projections` : `PG*` ;
+    - `serve` : `ZOLTAR_ENV`, `ZOLTAR_API_PORT`, `PG*`, plus `ZOLTAR_PUBLIC_URL`, `ZOLTAR_ALLOWED_EMAIL`, `ZOLTAR_LOGIN_OAUTH_CLIENT_ID`, `ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET` (1.4), `ZOLTAR_TOKEN_KEY` (epic 2) ;
+    - `sync` : `ZOLTAR_ENV`, `PG*`, clé et clients OAuth des sources, `ZOLTAR_MONITOR_URL`.
+  - Le tableau des variables de l'ADR-0006 est à tenir à jour par chaque story qui en introduit une.
 - **Migrations** :
   - seule `zoltar-api migrate` modifie le schéma ; `serve` ne migre jamais ;
   - le SQL est embarqué par le paquet Go `migrations`, en une séquence unique pour tous les modules ;
@@ -44,7 +50,9 @@ Poser le socle d'exécution et d'accès de la brique 1 sur l'api Go existante, q
   - l'outil (exécuteur maison ou goose v3.30.2) est choisi dans la story 1.2, après comparaison des deux options.
   - Le binaire embarque une version de schéma minimale :
     - base trop ancienne : `/healthz` répond 200, mais `/readyz` et `/api` répondent 503 `schema_incompatible` ;
-    - base plus récente : acceptée.
+    - base plus récente : acceptée par `serve` ; `migrate` n'y applique rien, avertit et sort avec le code 0 (décidé en 1.2, ADR-0006) ;
+    - `sync` et `rebuild-projections` sortent en erreur sur une base trop ancienne.
+  - Rollback d'image garanti seulement vers la release précédente : un *contract* retire un objet dès la première release postérieure à celle qui a cessé de l'utiliser.
 - **Modules** (monolithe modulaire) :
   - `internal/platform` est technique, sans domaine : `postgres`, `crypto`, `httpx`, etc. ;
   - les modules sont `internal/noyau` et `internal/cockpit`, chacun avec ses détails sous `internal/<module>/internal/` ;
@@ -71,7 +79,7 @@ Poser le socle d'exécution et d'accès de la brique 1 sur l'api Go existante, q
   - toute écriture exige en plus l'en-tête `X-Zoltar-Request: 1`.
   - Dépendances autorisées, à justifier dans la story qui les introduit : `golang.org/x/oauth2` v0.38.0 et `github.com/coreos/go-oidc/v3` v3.22.0.
 - **Secrets** :
-  - variables `ZOLTAR_*` requises et sans défaut : l'adresse autorisée, le client OAuth de connexion, `ZOLTAR_PUBLIC_URL`, puis la clé de chiffrement ;
+  - variables `ZOLTAR_*` requises et sans défaut (voir le contrat d'exécution) ; côté infra, dans `secrets.sops.env`, jamais dans un `config.env` commité ;
   - jetons chiffrés en AES-256-GCM (`cipher.NewGCMWithRandomNonce`), avec l'identifiant de la source en données associées ;
   - une clé ne sert qu'à un seul usage ;
   - aucun jeton, aucun code OIDC ni aucun contenu de source dans les logs (`log/slog` JSON).
@@ -98,14 +106,15 @@ Poser le socle d'exécution et d'accès de la brique 1 sur l'api Go existante, q
 ## Cross-Story Dependencies
 
 - **Dans l'epic** :
-  - 1.1 avant toute image contenant `migrate`, donc avant 1.2 ;
+  - 1.1 (en revue) livre le rejet des sous-commandes inconnues et l'ADR-0006 : préalable à toute image contenant `migrate`, donc à 1.2 ;
   - 1.2 fournit les migrations et `db-tests` dont dépendent les tables de 1.4, 1.5 et 1.6 ;
   - 1.3 fournit la structure des modules, la protection des routes, l'anti-CSRF et `httpx`, que 1.4 complète par la vraie session ;
   - 1.6 crée le module `cockpit` et son enregistrement par `cmd`.
 - **Prérequis zoltar-infra** (hors de ce repo, à faire par l'humain) :
-  - avant de déployer 1.2 en staging : un service de tâches `zoltar-jobs` (même image) et une étape `migrate` dans le déploiement, placée après la sauvegarde et avant `up` ;
+  - avant de déployer 1.2 en staging : un service de tâches `zoltar-jobs` (même image et digest, sans label Traefik, `healthcheck` désactivé) et une étape `migrate` dans le déploiement, après la sauvegarde et avant `up`, un échec arrêtant le déploiement ;
+  - n'appeler `migrate` ou `sync` qu'avec une image égale ou postérieure au premier arbre contenant 1.1 (une image plus ancienne démarrerait un serveur) ;
   - avant 1.4 : secrets de l'adresse autorisée et du client OAuth de connexion, URL publique, et URI de retour déclarée dans la console Google.
-- **ADR à écrire dans cet epic** : « contrat d'exécution étendu », qui amende ADR-0001. Elle couvre les sous-commandes et le rejet des inconnues, les variables par sous-commande, `migrate` au déploiement, la plage de schémas compatibles, le signal de surveillance et l'exception à NFR-4.
+- **Décisions actées** : ADR-0006 (contrat d'exécution étendu, amende ADR-0001) et ADR-0005 (event sourcing de la brique 1, à partir de l'epic 2) ; toute dérogation demande une nouvelle ADR.
 - **Epics suivants** :
   - l'epic 2 réutilise les clients, le chiffrement, l'OAuth du noyau et les flags (`source_google_calendar`) ;
   - l'epic 6 tire en avant l'écran de connexion (6.2) après 1.4.
