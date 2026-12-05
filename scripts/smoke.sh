@@ -16,6 +16,10 @@
 #      clients : session posée par psql, /api/admin/clients sans session 401,
 #      avec session 200 et le contexte perso ; déclaration d'un client fictif
 #      201 ; retrait du perso 409 personal_context_immutable ;
+#      flags : /api/flags liste chaque flag déclaré, désactivé, et sa route
+#      répond 404 feature_disabled ; activé, elle répond 200 ; cockpit éteint :
+#      /api/cockpit/... 503 module_disabled, /api/admin et /api/me 200 ;
+#      rallumé, le cockpit répond de nouveau ;
 #      un second migrate ne fait rien (code 0)
 #      base plus récente (rollback) : migrate avertit, code 0
 #   5. /version expose le tree hash
@@ -191,6 +195,61 @@ out="$(api POST "/api/admin/clients/$PERSO/retire")"
 [[ "$(tail -n1 <<<"$out")" == 409 ]] || fail "retrait du perso : 409 attendu : $out"
 grep -q '"code":"personal_context_immutable"' <<<"$out" || fail "retrait du perso : personal_context_immutable attendu : $out"
 echo "ok  clients : 401 sans session, perso listé, client fictif déclaré (201), perso immuable (409)"
+
+# Interrupteurs et flags (story 1.6). Chaque flag déclaré, avec la route
+# qu'il garde : un flag ajouté au code sans être ajouté ici fait échouer la
+# comparaison avec /api/flags.
+declare -A FLAG_ROUTES=([cockpit_preview]=/api/cockpit/preview)
+status() { tail -n1 <<<"$1"; }
+# expect OUT STATUT MOTIF QUOI : statut (dernière ligne de api) et extrait du corps.
+expect() {
+  [[ "$(status "$1")" == "$2" ]] || fail "$4 : $2 attendu : $1"
+  grep -q -- "$3" <<<"$1" || fail "$4 : $3 absent : $1"
+}
+[[ "$(http /api/flags)" == 401 ]] || fail "GET /api/flags sans session : 401 attendu"
+out="$(api GET /api/flags)"
+[[ "$(status "$out")" == 200 ]] || fail "GET /api/flags : 200 attendu : $out"
+got="$(grep -o '"[a-z0-9_]*":\(true\|false\)' <<<"$out" | sort)"
+want="$(for f in "${!FLAG_ROUTES[@]}"; do printf '"%s":false\n' "$f"; done | sort)"
+[[ "$got" == "$want" ]] || fail "GET /api/flags : $got ; attendu, tous désactivés : $want"
+for f in "${!FLAG_ROUTES[@]}"; do
+  out="$(api GET "${FLAG_ROUTES[$f]}")"
+  expect "$out" 404 '"code":"feature_disabled"' "flag $f désactivé : ${FLAG_ROUTES[$f]}"
+done
+echo "ok  flags : chaque flag déclaré désactivé sur base neuve, sa route 404 feature_disabled"
+
+out="$(api POST /api/admin/flags/inconnu/enable)"
+expect "$out" 404 '"code":"flag_not_found"' "flag inconnu"
+out="$(api POST /api/admin/flags/cockpit_preview/enable)"
+expect "$out" 200 '"enabled":true' "activer cockpit_preview"
+out="$(api GET /api/cockpit/preview)"
+expect "$out" 200 '"preview":true' "cockpit_preview activé"
+out="$(api POST /api/admin/flags/cockpit_preview/disable)"
+expect "$out" 200 '"enabled":false' "désactiver cockpit_preview"
+[[ "$(status "$(api GET /api/cockpit/preview)")" == 404 ]] || fail "cockpit_preview désactivé : 404 attendu"
+echo "ok  flags : inconnu 404 flag_not_found, activé 200, désactivé 404"
+
+# Sans l'en-tête anti-CSRF, l'interrupteur ne bascule pas.
+code="$(docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -w '%{http_code}' -X POST \
+  -H "Cookie: __Host-zoltar_session=$SESSION" "http://$ID-api:8080/api/admin/modules/cockpit/disable")"
+[[ "$code" == 403 ]] || fail "éteindre sans en-tête : 403 attendu, $code"
+out="$(api POST /api/admin/modules/finance/disable)"
+expect "$out" 404 '"code":"module_not_found"' "brique inconnue"
+out="$(api POST /api/admin/modules/cockpit/disable)"
+expect "$out" 200 '"name":"cockpit","enabled":false' "éteindre le cockpit"
+out="$(api GET /api/cockpit/preview)"
+expect "$out" 503 '"code":"module_disabled"' "cockpit éteint"
+for path in /api/admin/modules /api/me /api/flags; do
+  out="$(api GET "$path")"
+  [[ "$(status "$out")" == 200 ]] || fail "cockpit éteint : GET $path devrait rester à 200 : $out"
+done
+grep -q '"modules":\[{"name":"cockpit","enabled":false' <<<"$(api GET /api/admin/modules)" ||
+  fail "GET /api/admin/modules : cockpit éteint attendu"
+out="$(api POST /api/admin/modules/cockpit/enable)"
+expect "$out" 200 '"enabled":true' "rallumer le cockpit"
+out="$(api GET /api/cockpit/preview)"
+expect "$out" 404 '"code":"feature_disabled"' "cockpit rallumé : la brique devrait répondre de nouveau"
+echo "ok  interrupteur : sans en-tête 403, inconnu 404, éteint 503 module_disabled (admin et me 200), rallumé"
 
 out="$(migrate)" || fail "second migrate : $out"
 grep -q 'déjà à jour' <<<"$out" || fail "second migrate : « déjà à jour » attendu : $out"
