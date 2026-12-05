@@ -3,15 +3,21 @@
 # dédié. Tout est supprimé à la sortie. Ne touche à aucun serveur.
 #   1. l'image construit ; une sous-commande inconnue sort avec le code 2 (sans variable
 #      ni sortie standard) et --help affiche l'usage avec le code 0
-#   2. le conteneur devient "healthy" (HEALTHCHECK distroless)
-#   3. /healthz 200, /readyz 200, /version expose le tree hash
-#   4. Postgres arrêté : /readyz 503 mais /healthz toujours 200
-#   5. docker stop : arrêt propre (code 0)
+#   2. migrate sans variable PG* : code 1, toutes les variables citées
+#   3. le conteneur devient "healthy" (HEALTHCHECK distroless) sur une base vide :
+#      /healthz 200, mais /readyz et /api 503 schema_incompatible
+#   4. migrate (conteneur éphémère, PG* seules) : /readyz passe à 200 sans
+#      redémarrer l'api, /api 404 ; un second migrate ne fait rien (code 0)
+#      base plus récente (rollback) : migrate avertit, code 0
+#   5. /version expose le tree hash
+#   6. Postgres arrêté : /readyz 503 mais /healthz toujours 200, migrate code 1
+#   7. docker stop : arrêt propre (code 0)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ID="zoltar-smoke-$$"
 IMAGE="zoltar-api:smoke"
+POSTGRES_IMAGE=postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328   # même image que ci.sh db-tests
 TREE="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^{tree}' || echo dev)"
 
 cleanup() {
@@ -52,29 +58,75 @@ out="$(docker run --rm "$IMAGE" --help 2>/dev/null)" || code=$?
 grep -q '^usage : zoltar-api' <<<"$out" || fail "--help : usage absent de la sortie standard"
 echo "ok  --help : usage sur la sortie standard, code 0"
 
+# migrate ne lit que PG* : toutes les manquantes sont citées, aucune connexion tentée.
+code=0
+out="$(docker run --rm "$IMAGE" migrate 2>&1)" || code=$?
+[[ "$code" == 1 ]] || fail "migrate sans PG* : code $code, 1 attendu"
+for v in PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD; do
+  grep -q "$v requis" <<<"$out" || fail "migrate sans PG* : $v non cité"
+done
+grep -q '"env"' <<<"$out" && fail "migrate : le journal ne doit pas porter env"
+echo "ok  migrate sans PG* : code 1, variables citées"
+
 echo "== démarrage"
 docker network create "$ID" >/dev/null
 docker run -d --name "$ID-db" --network "$ID" \
   -e POSTGRES_USER=zoltar -e POSTGRES_PASSWORD=smoke -e POSTGRES_DB=zoltar \
-  --health-cmd 'pg_isready -U zoltar -d zoltar' --health-interval 1s \
-  postgres:18 >/dev/null
+  --health-cmd 'pg_isready -h 127.0.0.1 -U zoltar -d zoltar' --health-interval 1s \
+  "$POSTGRES_IMAGE" >/dev/null
 wait_health "$ID-db"
 docker run -d --name "$ID-api" --network "$ID" --memory 256m \
   -e ZOLTAR_ENV=local -e ZOLTAR_API_PORT=8080 \
   -e PGHOST="$ID-db" -e PGPORT=5432 -e PGDATABASE=zoltar -e PGUSER=zoltar -e PGPASSWORD=smoke \
   "$IMAGE" >/dev/null
 wait_health "$ID-api"
-echo "ok  conteneur healthy"
+echo "ok  conteneur healthy sur base vide"
 
 [[ "$(http /healthz)" == 200 ]] || fail "/healthz"
-[[ "$(http /readyz)" == 200 ]] || fail "/readyz base démarrée"
+[[ "$(http /readyz)" == 503 ]] || fail "/readyz devrait renvoyer 503 sur base vide"
+grep -q '"code":"schema_incompatible"' <<<"$(body /readyz)" || fail "/readyz sans schema_incompatible"
+[[ "$(http /api/x)" == 503 ]] || fail "/api devrait renvoyer 503 sur base vide"
+grep -q '"code":"schema_incompatible"' <<<"$(body /api/x)" || fail "/api sans schema_incompatible"
+echo "ok  base vide : healthz 200, readyz et api 503 schema_incompatible"
+
+# Comme le déploiement : conteneur éphémère, PG* seules, sans HEALTHCHECK.
+migrate() {
+  docker run --rm --network "$ID" --no-healthcheck \
+    -e PGHOST="$ID-db" -e PGPORT=5432 -e PGDATABASE=zoltar -e PGUSER=zoltar -e PGPASSWORD=smoke \
+    "$IMAGE" migrate 2>&1
+}
+out="$(migrate)" || fail "migrate : $out"
+grep -q 'migrations appliquées' <<<"$out" || fail "migrate : rien d'appliqué sur base vide : $out"
+[[ "$(http /readyz)" == 200 ]] || fail "/readyz après migrate, sans redémarrage"
+[[ "$(http /api/x)" == 404 ]] || fail "/api après migrate : 404 attendu (aucune route)"
+echo "ok  migrate : readyz 200 sans redémarrer l'api, api 404"
+
+out="$(migrate)" || fail "second migrate : $out"
+grep -q 'déjà à jour' <<<"$out" || fail "second migrate : « déjà à jour » attendu : $out"
+echo "ok  second migrate : déjà à jour, code 0"
+
+# Rollback d'image simulé : la base porte une version que le binaire ne connaît pas.
+docker exec "$ID-db" psql -q -U zoltar -d zoltar \
+  -c "INSERT INTO public.schema_migrations (version, name) VALUES (9999, 'future')" >/dev/null
+out="$(migrate)" || fail "migrate sur base plus récente : code non nul : $out"
+grep -q 'base plus récente que le binaire' <<<"$out" || fail "migrate sur base plus récente : avertissement absent : $out"
+[[ "$(http /readyz)" == 200 ]] || fail "/readyz sur base plus récente"
+echo "ok  base plus récente : migrate avertit, code 0 ; readyz 200"
+
 grep -q "\"tree\":\"$TREE\"" <<<"$(body /version)" || fail "/version sans le tree hash"
-echo "ok  /healthz, /readyz, /version"
+echo "ok  /version"
 
 docker stop "$ID-db" >/dev/null
 [[ "$(http /readyz)" == 503 ]] || fail "/readyz devrait renvoyer 503 base arrêtée"
 [[ "$(http /healthz)" == 200 ]] || fail "/healthz ne doit pas dépendre de la base"
 echo "ok  base arrêtée : readyz 503, healthz 200"
+
+# Le déploiement s'arrête sur un migrate en échec : il doit sortir en erreur.
+code=0
+out="$(migrate)" || code=$?
+[[ "$code" == 1 ]] || fail "migrate base arrêtée : code $code, 1 attendu : $out"
+grep -q 'migration en échec' <<<"$out" || fail "migrate base arrêtée : « migration en échec » absent : $out"
+echo "ok  migrate base arrêtée : code 1"
 
 docker stop "$ID-api" >/dev/null
 [[ "$(docker inspect -f '{{.State.ExitCode}}' "$ID-api")" == 0 ]] || fail "arrêt non propre"
