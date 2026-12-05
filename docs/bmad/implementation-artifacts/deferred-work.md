@@ -21,3 +21,6 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-1-3-modules-et-api-fermee.md`
   summary: Épingler `curlimages/curl` par digest dans `scripts/smoke.sh`.
   evidence: Image en `:latest`, antérieure à cette story, contraire à la règle « images de base et outils de CI épinglés » de `CLAUDE.md`.
+- source_spec: `docs/bmad/implementation-artifacts/spec-1-4-se-connecter-avec-google.md`
+  summary: Épingler `curlimages/curl` par digest dans `scripts/smoke.sh` (`http`, `body` et désormais `headers`).
+  evidence: La story 1.4 ajoute un troisième appel à `curlimages/curl:latest`, contraire à la règle « outils épinglés » de `CLAUDE.md`.
