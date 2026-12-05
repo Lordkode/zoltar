@@ -27,6 +27,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ID="zoltar-smoke-$$"
 IMAGE="zoltar-api:smoke"
 POSTGRES_IMAGE=postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328   # même image que ci.sh db-tests
+CURL_IMAGE=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
 TREE="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^{tree}' || echo dev)"
 
 cleanup() {
@@ -38,9 +39,9 @@ fail() { printf 'ÉCHEC : %s\n' "$*" >&2; docker logs "$ID-api" 2>&1 | tail -20 
 
 # Appel HTTP depuis un conteneur du même réseau (aucun port publié, même en local).
 # Méthode facultative en second argument (GET par défaut).
-http() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -w '%{http_code}' -X "${2:-GET}" "http://$ID-api:8080$1"; }
-body() { docker run --rm --network "$ID" curlimages/curl:latest -s -X "${2:-GET}" "http://$ID-api:8080$1"; }
-headers() { docker run --rm --network "$ID" curlimages/curl:latest -s -o /dev/null -D - "http://$ID-api:8080$1"; }
+http() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -w '%{http_code}' -X "${2:-GET}" "http://$ID-api:8080$1"; }
+body() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -X "${2:-GET}" "http://$ID-api:8080$1"; }
+headers() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -D - "http://$ID-api:8080$1"; }
 
 # Variables de serve. Les valeurs de connexion sont factices : aucun appel à
 # Google n'a lieu dans le smoke test.
@@ -173,7 +174,7 @@ docker exec "$ID-db" psql -q -U zoltar -d zoltar -c \
 api() {
   local data=()
   [[ -n "${3:-}" ]] && data=(--data "$3")
-  docker run --rm --network "$ID" curlimages/curl:latest -s -w '\n%{http_code}' -X "$1" \
+  docker run --rm --network "$ID" "$CURL_IMAGE" -s -w '\n%{http_code}' -X "$1" \
     -H "Cookie: __Host-zoltar_session=$SESSION" -H 'X-Zoltar-Request: 1' \
     -H 'Content-Type: application/json' "${data[@]}" "http://$ID-api:8080$2"
 }
