@@ -42,7 +42,8 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 - `internal/buildinfo/` : hash d'arbre et commit, injectés par `-ldflags`
 - `Dockerfile` : distroless static, non root, bases épinglées par digest
 - `Jenkinsfile` : pipeline (Jenkins de zoltar-infra, ADR-0002) ; aiguille vers `scripts/ci.sh`
-- `scripts/ci.sh` : étapes de CI (go, lint, db-tests, promotion, image, require, release), rejouables en local
+- `scripts/ci.sh` : étapes de CI (go, lint, db-tests, compat, promotion, image, require, release), rejouables en local ;
+  `compat` : migrate de l'arbre courant, puis l'image de `main` doit encore servir (compatibilité N-1)
 - `scripts/smoke.sh` : smoke test de l'image (local et CI)
 - `scripts/run-local.sh` : `make run`, api locale avec les variables de `.env` (jamais commité)
 - `bruno/` : collection Bruno des routes (format `.bru`), environnement `local`, session en variable secrète
@@ -66,7 +67,7 @@ dans deux environnements sur un VPS unique : staging (`develop`) et prod (`main`
 ## Validation (obligatoire avant chaque commit)
 ```bash
 export PATH=/usr/local/go/bin:$PATH
-make check     # gofmt, vet, golangci-lint (Docker), tests -race, db-tests (Postgres jetable), shellcheck (Docker), smoke test
+make check     # gofmt, vet, golangci-lint (Docker), tests -race, db-tests (Postgres jetable), shellcheck (Docker), smoke test, compat (N-1, réseau)
 git status
 ```
 
