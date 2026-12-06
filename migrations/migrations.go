@@ -34,7 +34,7 @@ import (
 // Tenue à la main : la dernière migration, puisqu'un expand sert dès la release
 // qui l'apporte. Le test exige MinSchemaVersion == Latest() ; une valeur plus
 // basse voulue (migration dont le binaire n'a pas besoin) doit modifier ce test.
-const MinSchemaVersion = 4
+const MinSchemaVersion = 5
 
 // lockKey identifie le verrou consultatif qui sérialise les migrate
 // concurrents. Valeur arbitraire, fixe : la changer laisserait deux binaires

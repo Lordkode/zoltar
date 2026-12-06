@@ -24,8 +24,8 @@ func setup(t *testing.T) (*pgxpool.Pool, *switchesdb.Store) {
 	return pool, switchesdb.New(pool)
 }
 
-// La migration crée la brique cockpit allumée et le flag cockpit_preview
-// désactivé, seuls de leur table.
+// La migration crée la brique cockpit allumée, et les flags cockpit_preview
+// et source_google_calendar (0005) désactivés, seuls de leur table.
 func TestMigratedRows(t *testing.T) {
 	_, store := setup(t)
 	mods, err := store.Read(t.Context(), switches.KindModule)
@@ -40,8 +40,13 @@ func TestMigratedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, ok := flags["cockpit_preview"]; len(flags) != 1 || !ok || r.Enabled {
+	if len(flags) != 2 {
 		t.Fatalf("flags sur base neuve = %+v", flags)
+	}
+	for _, name := range []string{"cockpit_preview", "source_google_calendar"} {
+		if r, ok := flags[name]; !ok || r.Enabled {
+			t.Fatalf("flag %s sur base neuve = %+v", name, flags)
+		}
 	}
 }
 
