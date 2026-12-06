@@ -13,7 +13,7 @@ Le compte GitHub est verrouillé pour un problème de facturation : les workflow
   - PR vers `main` : source `develop` ou `hotfix/*`, `main` ancêtre ; image exigée (develop) ou construite (hotfix) ;
   - `develop` : `tree-<hash>` construite et poussée si absente ;
   - `main` : image exigée, **jamais de rebuild** ;
-  - tag `vX.Y.Z` : même digest, par `skopeo copy --preserve-digests`.
+  - tag `vX.Y.Z` : même digest, par `docker buildx imagetools create` (avant le 2026-12-06 : `skopeo copy --preserve-digests`, dont le digest épinglé n'existait plus chez quay.io au premier tag).
 - **`scripts/ci.sh`** porte la logique de chaque étape. Il est rejouable en local (`CI_CACHE=/tmp/zoltar-ci scripts/ci.sh go`), et vérifié par ShellCheck dans `make check`.
 - Les commandes Go tournent dans l'image `golang` du `Dockerfile` (même version que le build de l'image), sur le démon de build de Jenkins.
 - Le digest à reporter dans `zoltar-infra` est affiché dans la description du build Jenkins.

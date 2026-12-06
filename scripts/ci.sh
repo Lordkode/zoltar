@@ -23,7 +23,6 @@ IMAGE=ghcr.io/lordkode/zoltar
 SOURCE_URL=https://github.com/Lordkode/zoltar
 GOLANGCI_IMAGE=golangci/golangci-lint:v2.15.0   # même version que le Makefile
 POSTGRES_IMAGE=postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328   # même image que smoke.sh
-SKOPEO_IMAGE=quay.io/skopeo/stable:v1.25.1@sha256:446f5586fa46be7df118732ee3ca8dd622b812f85fd82fef1350b6720ef80189
 TREE="$(git rev-parse 'HEAD^{tree}')"
 COMMIT="$(git rev-parse HEAD)"
 
@@ -136,10 +135,9 @@ cmd_release() {
   git merge-base --is-ancestor HEAD ci/main || fail "$tag ne pointe pas sur un commit de main."
   digest="$(digest_of "$IMAGE:tree-$TREE")" ||
     fail "$IMAGE:tree-$TREE introuvable : rien à promouvoir, et on ne reconstruit jamais."
-  # skopeo lit l'authentification écrite par « ci.sh login » (DOCKER_CONFIG).
-  docker run --rm -v "${DOCKER_CONFIG:?DOCKER_CONFIG requis}/config.json:/auth.json:ro" \
-    "$SKOPEO_IMAGE" copy --authfile /auth.json --preserve-digests \
-    "docker://$IMAGE@$digest" "docker://$IMAGE:$tag"
+  # Même client que digest_of, authentifié par « ci.sh login » : avec une seule source, l'index est
+  # recopié tel quel, digest compris (vérifié juste après). Pas d'image d'outil à épingler.
+  docker buildx imagetools create --tag "$IMAGE:$tag" "$IMAGE@$digest"
   tagged="$(digest_of "$IMAGE:$tag")"
   [[ "$tagged" == "$digest" ]] || fail "$IMAGE:$tag pointe sur $tagged au lieu de $digest."
   echo "$IMAGE:$tag = $IMAGE:tree-$TREE ($digest)"
