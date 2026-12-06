@@ -1,0 +1,30 @@
+meta {
+  name: GET api admin sources
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/admin/sources
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.sources: isArray
+}
+
+tests {
+  test("aucun jeton dans la réponse", function() {
+    expect(JSON.stringify(res.getBody())).to.not.include("token");
+  });
+}
+
+docs {
+  Toutes les sources, par date de création, avec `connected` et `connected_at` ; jamais le jeton.
+}

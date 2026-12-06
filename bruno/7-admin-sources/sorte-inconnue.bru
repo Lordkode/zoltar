@@ -1,0 +1,33 @@
+meta {
+  name: POST api admin sources (sorte inconnue)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/admin/sources
+  body: json
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+body:json {
+  {
+    "client_id": "00000000-0000-7000-8000-000000000001",
+    "kind": "outlook",
+    "label": "Agenda"
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body.error.code: eq source_invalid
+}
+
+docs {
+  Seule la sorte `google_calendar` existe : 400 `source_invalid`.
+}

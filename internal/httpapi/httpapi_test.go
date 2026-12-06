@@ -105,7 +105,23 @@ func (fakeAdmin) EnableFlag(w http.ResponseWriter, r *http.Request) {
 func (fakeAdmin) DisableFlag(w http.ResponseWriter, r *http.Request) {
 	adminRoute("disable-flag:"+r.PathValue("name"))(w, r)
 }
-func (fakeAdmin) FrontFlags(w http.ResponseWriter, r *http.Request) { adminRoute("front-flags")(w, r) }
+func (fakeAdmin) FrontFlags(w http.ResponseWriter, r *http.Request)  { adminRoute("front-flags")(w, r) }
+func (fakeAdmin) ListSources(w http.ResponseWriter, r *http.Request) { adminRoute("sources")(w, r) }
+func (fakeAdmin) DeclareSource(w http.ResponseWriter, r *http.Request) {
+	adminRoute("declare-source")(w, r)
+}
+func (fakeAdmin) EnableSource(w http.ResponseWriter, r *http.Request) {
+	adminRoute("enable-source")(w, r)
+}
+func (fakeAdmin) DisableSource(w http.ResponseWriter, r *http.Request) {
+	adminRoute("disable-source")(w, r)
+}
+func (fakeAdmin) StartSourceOAuth(w http.ResponseWriter, r *http.Request) {
+	adminRoute("start-source-oauth")(w, r)
+}
+func (fakeAdmin) SourceOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	adminRoute("source-oauth-callback")(w, r)
+}
 
 // fakeModules est un faux port des interrupteurs : toutes les briques
 // allumées ou éteintes, ou en panne ; il compte les lectures et note
@@ -563,6 +579,40 @@ func TestAdminClientsRoutes(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
 		if rec.Code != http.StatusOK || body["route"] != tc.route || body["id"] != tc.id {
 			t.Errorf("%s %s = %d %q, route %q id %q attendus", tc.method, tc.path, rec.Code, rec.Body.String(), tc.route, tc.id)
+		}
+	}
+}
+
+// Les routes des sources sont montées derrière la chaîne et reçoivent
+// l'identifiant du chemin ; le retour OAuth, à l'URI fixe, ne se confond pas
+// avec une source d'identifiant « oauth ».
+func TestAdminSourcesRoutes(t *testing.T) {
+	h := NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{ok: true}, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
+	for _, tc := range []struct{ method, path, route, id string }{
+		{"GET", "/api/admin/sources", "sources", ""},
+		{"POST", "/api/admin/sources", "declare-source", ""},
+		{"POST", "/api/admin/sources/abc/enable", "enable-source", "abc"},
+		{"POST", "/api/admin/sources/abc/disable", "disable-source", "abc"},
+		{"GET", "/api/admin/sources/abc/oauth/start", "start-source-oauth", "abc"},
+		{"GET", "/api/admin/sources/oauth/callback", "source-oauth-callback", ""},
+	} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+		r.Header.Set("X-Zoltar-Request", "1")
+		h.ServeHTTP(rec, r)
+		var body map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusOK || body["route"] != tc.route || body["id"] != tc.id {
+			t.Errorf("%s %s = %d %q, route %q id %q attendus", tc.method, tc.path, rec.Code, rec.Body.String(), tc.route, tc.id)
+		}
+	}
+	// Le retour OAuth et le lancement sont des GET : sans session, 401.
+	h = NewHandler("staging", fakeDB{}, current(), minSchema, &fakeSessions{}, fakeAdmin{}, onModules(), cockpitBrick(), quiet)
+	for _, path := range []string{"/api/admin/sources/oauth/callback", "/api/admin/sources/abc/oauth/start"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s sans session = %d, 401 attendu", path, rec.Code)
 		}
 	}
 }

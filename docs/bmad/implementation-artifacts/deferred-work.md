@@ -66,3 +66,18 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-compat-n-1.md`
   summary: Source unique pour les variables requises par `serve` (fichier partagé par `smoke.sh` et `ci.sh compat`, ou test qui les compare à `internal/config`).
   evidence: Trois listes synchronisées par commentaire ; un oubli échoue bruyamment, mais seulement une fois l'image de `main` concernée.
+- source_spec: `docs/bmad/implementation-artifacts/spec-2-1-connecter-mon-agenda-google.md`
+  summary: Retirer le flag de démonstration `cockpit_preview` et sa route `/api/cockpit/preview` (story 1.6), puis sa ligne par une migration contract ; adapter `ci.sh compat`, qui bascule ce flag.
+  evidence: `source_google_calendar` (2.1) est le premier vrai flag ; décision de Lordkode (2026-12-06) : PR séparée après la 2.1.
+- source_spec: `docs/bmad/implementation-artifacts/spec-2-1-connecter-mon-agenda-google.md`
+  summary: Citer dans `CLAUDE.md` les nouveautés de la 2.1 : `internal/platform/crypto` (chiffreur des jetons, AD-18), `internal/noyau/internal/sources`, `sourcesdb` et `sourceauth`, les routes `/api/admin/sources...`, `noyau.SourceGoogleCalendar`, `NewSources`, `SourceCallbackBudget`, et les trois variables requises par `serve` (`ZOLTAR_TOKEN_KEY`, `ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID`, `ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET`).
+  evidence: `CLAUDE.md` décrit l'arborescence et la configuration de `serve` ; modification réservée à l'humain.
+- source_spec: `docs/bmad/implementation-artifacts/spec-2-1-connecter-mon-agenda-google.md`
+  summary: Révoquer chez Google l'ancien jeton de rafraîchissement quand une source est reconnectée (endpoint de révocation), au plus tard avec la gestion des jetons de la story 2.2.
+  evidence: Avec prompt=consent, chaque connexion émet un nouveau jeton ; l'UPSERT écrase l'ancien localement mais il reste valide chez Google, qui plafonne le nombre de jetons par client et par compte (minimisation).
+- source_spec: `docs/bmad/implementation-artifacts/spec-2-1-connecter-mon-agenda-google.md`
+  summary: Vérifier le câblage du secret du client OAuth des sources dans `cmd` (faux point de jeton dans le smoke, ou test de câblage de `run`).
+  evidence: Le smoke vérifie client_id et redirect_uri du 302, jamais l'échange ; un `ClientSecret: cfg.LoginClientSecret` passerait `make check` et ne se verrait qu'en staging (502).
+- source_spec: `docs/bmad/implementation-artifacts/spec-2-1-connecter-mon-agenda-google.md`
+  summary: Préfixer le texte chiffré d'un octet de version de clé pour permettre une rotation de `ZOLTAR_TOKEN_KEY` sans reconnecter chaque source.
+  evidence: Format actuel nonce||ct||tag sans identifiant de clé ; perdre ou changer la clé impose de reconnecter toutes les sources (README).

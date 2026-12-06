@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin sources disable
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/admin/sources/{{sourceId}}/disable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.enabled: eq false
+}
+
+docs {
+  Désactive la source déclarée juste avant (`sourceId`). Son jeton, si elle est connectée, est gardé.
+}

@@ -1,0 +1,24 @@
+meta {
+  name: GET api admin sources oauth callback (sans transaction)
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/admin/sources/oauth/callback?state=inconnu&code=x
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 400
+  res.body.error.code: eq source_oauth_state_invalid
+}
+
+docs {
+  Un `state` inconnu, déjà utilisé ou d'une autre session : 400 `source_oauth_state_invalid`, rien n'est stocké. Le flag est encore activé ici (désactivé, ce serait 404 `feature_disabled`).
+}

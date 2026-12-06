@@ -1,0 +1,33 @@
+meta {
+  name: GET api admin sources oauth start (redirection)
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/admin/sources/{{sourceId}}/oauth/start
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+tests {
+  test("302 vers Google, calendar.readonly seul, PKCE S256, hors ligne", function() {
+    expect(res.getStatus()).to.equal(302);
+    const location = res.getHeader("location");
+    expect(location).to.include("https://accounts.google.com/");
+    expect(location).to.match(/[?&]scope=https%3A%2F%2Fwww\.googleapis\.com%2Fauth%2Fcalendar\.readonly(&|$)/);
+    expect(location).to.include("code_challenge_method=S256");
+    expect(location).to.include("access_type=offline");
+    expect(location).to.include("prompt=consent");
+  });
+}
+
+docs {
+  Flag `source_google_calendar` activé par la requête précédente. Montre seulement la redirection : la connexion de l'agenda se fait dans le navigateur, sur `{{baseUrl}}/api/admin/sources/{{sourceId}}/oauth/start` (même session), et Google revient sur `/api/admin/sources/oauth/callback`, qui répond la source avec `connected:true`.
+  
+  Désactiver « Follow redirects » dans les réglages de la requête (ou de la collection) : sinon Bruno suit le 302 et affiche la page de Google.
+}

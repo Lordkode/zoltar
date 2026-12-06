@@ -153,6 +153,20 @@ var coreRoutes = []coreRoute{
 	{"POST", "/api/admin/flags/{name}/enable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.EnableFlag }},
 	{"POST", "/api/admin/flags/{name}/disable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DisableFlag }},
 	{"GET", "/api/flags", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.FrontFlags }},
+	{"GET", "/api/admin/sources", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.ListSources }},
+	{"POST", "/api/admin/sources", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DeclareSource }},
+	{"POST", "/api/admin/sources/{id}/enable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.EnableSource }},
+	{"POST", "/api/admin/sources/{id}/disable", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc { return m.DisableSource }},
+	// Lancement et retour de la connexion OAuth d'une source : des GET, car
+	// le navigateur y est redirigé. Le retour a une URI fixe (déclarée chez
+	// Google) ; un segment de moins que /api/admin/sources/{id}/... : pas de
+	// conflit de motif.
+	{"GET", "/api/admin/sources/{id}/oauth/start", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc {
+		return m.StartSourceOAuth
+	}},
+	{"GET", "/api/admin/sources/oauth/callback", func(_ noyau.Access, m noyau.Admin) http.HandlerFunc {
+		return m.SourceOAuthCallback
+	}},
 }
 
 // CoreAPIPrefixes renvoie, triés et sans doublon, les premiers segments des

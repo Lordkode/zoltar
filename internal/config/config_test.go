@@ -14,11 +14,22 @@ func validEnv() map[string]string {
 		"ZOLTAR_ENV": "staging", "ZOLTAR_API_PORT": "8080",
 		"PGHOST": "postgres", "PGPORT": "5432", "PGDATABASE": "zoltar",
 		"PGUSER": "zoltar", "PGPASSWORD": "secret",
-		"ZOLTAR_PUBLIC_URL":                "https://zoltar.example.com",
-		"ZOLTAR_ALLOWED_EMAIL":             "moi@example.com",
-		"ZOLTAR_LOGIN_OAUTH_CLIENT_ID":     "client-id-123",
-		"ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET": "client-secret-456",
+		"ZOLTAR_PUBLIC_URL":                        "https://zoltar.example.com",
+		"ZOLTAR_ALLOWED_EMAIL":                     "moi@example.com",
+		"ZOLTAR_LOGIN_OAUTH_CLIENT_ID":             "client-id-123",
+		"ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET":         "client-secret-456",
+		"ZOLTAR_TOKEN_KEY":                         validKey,
+		"ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID":     "source-id-789",
+		"ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET": "source-secret-012",
 	}
+}
+
+// validKey est une clé de 32 octets en hexadécimal (64 caractères).
+const validKey = "00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF"
+
+// sourceVars sont les trois variables des sources (story 2.1).
+var sourceVars = []string{
+	"ZOLTAR_TOKEN_KEY", "ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID", "ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET",
 }
 
 // loginVars sont les quatre variables de la connexion Google (story 1.4).
@@ -37,6 +48,10 @@ func TestLoadValid(t *testing.T) {
 	if cfg.PublicURL != "https://zoltar.example.com" || cfg.AllowedEmail != "moi@example.com" ||
 		cfg.LoginClientID != "client-id-123" || cfg.LoginClientSecret != "client-secret-456" {
 		t.Fatalf("config de connexion inattendue : %+v", cfg)
+	}
+	if len(cfg.TokenKey) != 32 || cfg.TokenKey[0] != 0x00 || cfg.TokenKey[31] != 0xff ||
+		cfg.GoogleSourceClientID != "source-id-789" || cfg.GoogleSourceClientSecret != "source-secret-012" {
+		t.Fatalf("config des sources inattendue")
 	}
 }
 
@@ -69,7 +84,8 @@ func TestLoadReportsAllErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("erreur attendue")
 	}
-	for _, want := range append([]string{"ZOLTAR_ENV", "ZOLTAR_API_PORT", "PGHOST", "PGPASSWORD"}, loginVars...) {
+	for _, want := range append(append([]string{"ZOLTAR_ENV", "ZOLTAR_API_PORT", "PGHOST", "PGPASSWORD"}, loginVars...),
+		sourceVars...) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("l'erreur devrait mentionner %s : %v", want, err)
 		}
@@ -116,16 +132,58 @@ func TestLoadRequiresLoginVars(t *testing.T) {
 	}
 }
 
+// Chacune des trois variables des sources est requise, sans valeur de repli.
+func TestLoadRequiresSourceVars(t *testing.T) {
+	for _, name := range sourceVars {
+		m := validEnv()
+		delete(m, name)
+		_, err := Load(env(m))
+		if err == nil || !strings.Contains(err.Error(), name+" requis") {
+			t.Errorf("sans %s : erreur %v, « %s requis » attendu", name, err, name)
+		}
+	}
+}
+
+// La clé est hexadécimale et fait exactement 32 octets ; sa valeur n'est
+// jamais citée.
+func TestTokenKeyFrom(t *testing.T) {
+	for _, raw := range []string{
+		"zz112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",   // non hexadécimale
+		"00112233445566778899aabbccddeeff",                                   // 16 octets
+		"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00", // 33 octets
+		"00112233445566778899aabbccddeeff00112233445566778899aabbccddeef",    // longueur impaire
+		" 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",  // espace
+	} {
+		_, err := TokenKeyFrom(env(map[string]string{"ZOLTAR_TOKEN_KEY": raw}))
+		if err == nil || !strings.Contains(err.Error(), "ZOLTAR_TOKEN_KEY invalide") {
+			t.Errorf("%q : %v, « ZOLTAR_TOKEN_KEY invalide » attendu", raw, err)
+			continue
+		}
+		if strings.Contains(err.Error(), strings.TrimSpace(raw)) || strings.Contains(err.Error(), "00112233") {
+			t.Errorf("%q : la valeur est citée : %v", raw, err)
+		}
+	}
+	if _, err := TokenKeyFrom(env(map[string]string{})); err == nil || err.Error() != "ZOLTAR_TOKEN_KEY requis" {
+		t.Errorf("clé absente : %v", err)
+	}
+	key, err := TokenKeyFrom(env(map[string]string{"ZOLTAR_TOKEN_KEY": validKey}))
+	if err != nil || len(key) != TokenKeySize {
+		t.Errorf("clé valide : %d octets, %v", len(key), err)
+	}
+}
+
 // Aucun secret dans les messages : ni l'adresse autorisée, ni le client OAuth.
 func TestLoadNeverLeaksSecrets(t *testing.T) {
 	m := validEnv()
 	m["ZOLTAR_ALLOWED_EMAIL"] = "pas-une-adresse"
-	m["ZOLTAR_ENV"] = "dev" // une autre erreur, pour que le message en porte plusieurs
+	m["ZOLTAR_ENV"] = "dev"                 // une autre erreur, pour que le message en porte plusieurs
+	m["ZOLTAR_TOKEN_KEY"] = validKey + "00" // invalide : 33 octets
 	_, err := Load(env(m))
-	if err == nil {
-		t.Fatal("erreur attendue")
+	if err == nil || !strings.Contains(err.Error(), "ZOLTAR_TOKEN_KEY invalide") {
+		t.Fatalf("erreur citant ZOLTAR_TOKEN_KEY attendue : %v", err)
 	}
-	for _, secret := range []string{"pas-une-adresse", "client-id-123", "client-secret-456"} {
+	for _, secret := range []string{"pas-une-adresse", "client-id-123", "client-secret-456", "source-id-789",
+		"source-secret-012", "00112233", "aabbccdd"} {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("le message cite %q : %v", secret, err)
 		}
@@ -178,10 +236,11 @@ func TestAllowedEmailFrom(t *testing.T) {
 	}
 }
 
-// healthcheck et migrate ne lisent pas les variables de connexion.
+// healthcheck et migrate ne lisent ni les variables de connexion, ni celles
+// des sources.
 func TestSubcommandLoadersIgnoreLoginVars(t *testing.T) {
 	m := validEnv()
-	for _, name := range loginVars {
+	for _, name := range append(loginVars, sourceVars...) {
 		delete(m, name)
 	}
 	if err := DBFrom(env(m)); err != nil {

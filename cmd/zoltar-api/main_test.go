@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/Lordkode/zoltar/internal/cockpit"
+	"github.com/Lordkode/zoltar/internal/config"
 	"github.com/Lordkode/zoltar/internal/httpapi"
 	"github.com/Lordkode/zoltar/internal/noyau"
+	"github.com/Lordkode/zoltar/internal/platform/crypto"
+	"github.com/Lordkode/zoltar/internal/platform/httpx"
 )
 
 // Couvre la matrice I/O de la story 1.1 (AD-13) : l'aiguillage seul, sans
@@ -186,6 +189,12 @@ func TestTimeBudgets(t *testing.T) {
 	if login >= writeTimeout {
 		t.Errorf("connexion %v ≥ WriteTimeout %v", login, writeTimeout)
 	}
+	// Retour de connexion d'une source : schéma et session (chaîne /api, sous
+	// un même délai), puis son propre budget.
+	source := httpx.DBTimeout + noyau.SourceCallbackBudget
+	if source >= shutdownBudget || source >= writeTimeout {
+		t.Errorf("connexion d'une source %v ≥ budget d'arrêt %v ou WriteTimeout %v", source, shutdownBudget, writeTimeout)
+	}
 	if shutdownBudget >= dockerStopGrace {
 		t.Errorf("budget d'arrêt %v ≥ délai de docker stop %v", shutdownBudget, dockerStopGrace)
 	}
@@ -215,6 +224,14 @@ func TestCoreRoutesReserved(t *testing.T) {
 		if slices.Contains(prefixes, b.Name) {
 			t.Errorf("brique %q montée sous une route du noyau", b.Name)
 		}
+	}
+}
+
+// config ne peut importer platform : la taille de la clé des jetons y est
+// redéfinie, et doit rester celle du chiffreur.
+func TestTokenKeySize(t *testing.T) {
+	if config.TokenKeySize != crypto.KeySize {
+		t.Fatalf("config.TokenKeySize = %d, crypto.KeySize = %d", config.TokenKeySize, crypto.KeySize)
 	}
 }
 

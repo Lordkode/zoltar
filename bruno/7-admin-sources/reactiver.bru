@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin sources enable
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/admin/sources/{{sourceId}}/enable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.enabled: eq true
+}
+
+docs {
+  Réactive la source (`sourceId`), avec son jeton intact.
+}

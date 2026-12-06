@@ -4,6 +4,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -26,6 +27,11 @@ type Config struct {
 	AllowedEmail      string // ZOLTAR_ALLOWED_EMAIL
 	LoginClientID     string // ZOLTAR_LOGIN_OAUTH_CLIENT_ID
 	LoginClientSecret string // ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET
+
+	// Sources et chiffrement de leurs jetons (story 2.1).
+	TokenKey                 []byte // ZOLTAR_TOKEN_KEY, 32 octets ; ne sert qu'aux jetons
+	GoogleSourceClientID     string // ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID
+	GoogleSourceClientSecret string // ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET
 }
 
 // requiredDBVars sont lues directement par pgx (variables libpq standard) ;
@@ -63,6 +69,13 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.AllowedEmail = collect(AllowedEmailFrom(getenv))
 	cfg.LoginClientID = collect(LoginClientIDFrom(getenv))
 	cfg.LoginClientSecret = collect(LoginClientSecretFrom(getenv))
+	cfg.GoogleSourceClientID = collect(GoogleSourceClientIDFrom(getenv))
+	cfg.GoogleSourceClientSecret = collect(GoogleSourceClientSecretFrom(getenv))
+	key, err := TokenKeyFrom(getenv)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.TokenKey = key
 
 	return cfg, errors.Join(errs...)
 }
@@ -124,6 +137,38 @@ func LoginClientIDFrom(getenv func(string) string) (string, error) {
 // LoginClientSecretFrom lit ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET.
 func LoginClientSecretFrom(getenv func(string) string) (string, error) {
 	return requiredSecret(getenv, "ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET")
+}
+
+// TokenKeySize est la taille de la clé de chiffrement des jetons : 32 octets
+// (AES-256), soit 64 caractères hexadécimaux.
+const TokenKeySize = 32
+
+// TokenKeyFrom lit ZOLTAR_TOKEN_KEY, la clé de chiffrement des jetons des
+// sources (AD-18) : 64 caractères hexadécimaux, soit exactement 32 octets.
+// Sa valeur n'apparaît jamais dans un message d'erreur.
+func TokenKeyFrom(getenv func(string) string) ([]byte, error) {
+	const name = "ZOLTAR_TOKEN_KEY"
+	v := getenv(name)
+	if v == "" {
+		return nil, errors.New(name + " requis")
+	}
+	key, err := hex.DecodeString(v)
+	if err != nil || len(key) != TokenKeySize {
+		return nil, fmt.Errorf("%s invalide : %d caractères hexadécimaux attendus (%d octets)",
+			name, 2*TokenKeySize, TokenKeySize)
+	}
+	return key, nil
+}
+
+// GoogleSourceClientIDFrom lit ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID, le client
+// OAuth des sources Google, distinct de celui de la connexion.
+func GoogleSourceClientIDFrom(getenv func(string) string) (string, error) {
+	return requiredSecret(getenv, "ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID")
+}
+
+// GoogleSourceClientSecretFrom lit ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET.
+func GoogleSourceClientSecretFrom(getenv func(string) string) (string, error) {
+	return requiredSecret(getenv, "ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET")
 }
 
 // requiredSecret lit une variable requise dont la valeur n'est jamais citée.
