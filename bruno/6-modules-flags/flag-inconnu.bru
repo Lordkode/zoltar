@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin flags inconnu enable
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/admin/flags/inconnu/enable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 404
+  res.body.error.code: eq flag_not_found
+}
+
+docs {
+  Seuls les flags déclarés dans le code existent : 404 `flag_not_found`.
+}

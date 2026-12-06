@@ -1,5 +1,6 @@
-# Mises à jour proposées en PR vers develop (git flow) : dépendances Go,
-# images de base du Dockerfile (épinglées par digest) et actions (épinglées par SHA).
+# Mises à jour proposées en PR vers develop (git flow) : dépendances Go et images
+# de base du Dockerfile (épinglées par digest). Dependabot s'exécute sur GitHub
+# Actions : il reste inactif tant que le compte est bloqué (ADR-0002).
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -7,10 +8,6 @@ updates:
     target-branch: develop
     schedule: { interval: weekly }
   - package-ecosystem: docker
-    directory: /
-    target-branch: develop
-    schedule: { interval: weekly }
-  - package-ecosystem: github-actions
     directory: /
     target-branch: develop
     schedule: { interval: weekly }

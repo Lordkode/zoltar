@@ -1,0 +1,33 @@
+meta {
+  name: GET auth login (redirection)
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/auth/login
+  body: none
+  auth: none
+}
+
+tests {
+  test("302 vers Google, avec PKCE S256", function() {
+    expect(res.getStatus()).to.equal(302);
+    const location = res.getHeader("location");
+    expect(location).to.include("https://accounts.google.com/");
+    expect(location).to.include("code_challenge_method=S256");
+  });
+  test("cookie de transaction HttpOnly, Secure, SameSite=Lax", function() {
+    const cookies = [].concat(res.getHeader("set-cookie"));
+    const txn = cookies.find(c => c.startsWith("__Host-zoltar_login="));
+    expect(txn).to.include("HttpOnly");
+    expect(txn).to.include("Secure");
+    expect(txn).to.include("SameSite=Lax");
+  });
+}
+
+docs {
+  Montre seulement la redirection : la connexion elle-même se fait dans un navigateur (écran de Google).
+  
+  Désactiver « Follow redirects » dans les réglages de la requête (ou de la collection) : sinon Bruno suit le 302 et affiche la page de Google.
+}

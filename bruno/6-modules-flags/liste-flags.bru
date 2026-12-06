@@ -1,0 +1,25 @@
+meta {
+  name: GET api admin flags
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/admin/flags
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.flags[0].name: eq cockpit_preview
+  res.body.flags[0].owner: eq cockpit
+}
+
+docs {
+  Liste les flags déclarés avec leur module propriétaire (`owner`), `enabled` et `updated_at`.
+}

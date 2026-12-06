@@ -5,3 +5,7 @@ dist
 docs
 *.md
 *.env
+Jenkinsfile
+scripts
+_bmad
+.claude

@@ -1,0 +1,16 @@
+meta {
+  name: POST webhooks
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/webhooks/google
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+  res.body.error.code: eq not_found
+}

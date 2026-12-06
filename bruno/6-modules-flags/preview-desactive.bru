@@ -1,0 +1,24 @@
+meta {
+  name: GET api cockpit preview (flag désactivé)
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/cockpit/preview
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 404
+  res.body.error.code: eq feature_disabled
+}
+
+docs {
+  Route de démonstration derrière le flag `cockpit_preview`, désactivé sur une base neuve : 404 `feature_disabled`.
+}

@@ -1,0 +1,16 @@
+meta {
+  name: GET auth callback sans transaction
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/auth/callback?state=x&code=y
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 400
+  res.body.error.code: eq login_state_invalid
+}

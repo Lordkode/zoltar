@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin flags cockpit_preview enable
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/api/admin/flags/cockpit_preview/enable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.enabled: eq true
+}
+
+docs {
+  Active le flag : `GET /api/cockpit/preview` répond alors 200 `{"preview":true}`. Rejouer ne change rien.
+}

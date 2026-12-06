@@ -1,6 +1,6 @@
 # ADR-0001 — Api en Go, image minimale et contrat avec zoltar-infra
 
-- Statut : accepté
+- Statut : accepté, amendé par l'ADR-0002 (CI sur Jenkins) et l'ADR-0006 (contrat d'exécution étendu)
 - Date : 2026-12-04
 
 ## Contexte

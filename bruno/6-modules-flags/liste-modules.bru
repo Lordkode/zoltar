@@ -1,0 +1,24 @@
+meta {
+  name: GET api admin modules
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/admin/modules
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.modules[0].name: eq cockpit
+}
+
+docs {
+  Liste les briques déclarées avec leur interrupteur : `enabled` et `updated_at` (null si la base n'a pas de ligne, la brique compte alors comme éteinte).
+}

@@ -1,0 +1,25 @@
+meta {
+  name: GET api admin clients
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/admin/clients
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.clients[0].kind: eq personal
+  res.body.clients[0].id: eq 00000000-0000-7000-8000-000000000001
+}
+
+docs {
+  Liste tous les clients, retirés compris : le contexte perso `Perso` d'abord, puis par nom sans tenir compte de la casse.
+}
