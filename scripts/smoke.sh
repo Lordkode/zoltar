@@ -49,7 +49,8 @@ body() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -X "${2:-GET}" "http:/
 headers() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -D - "http://$ID-api:8080$1"; }
 
 # Variables de serve. Les valeurs de connexion sont factices : aucun appel à
-# Google n'a lieu dans le smoke test.
+# Google n'a lieu dans le smoke test. Toute nouvelle variable requise s'ajoute
+# aussi à « ci.sh compat ».
 SMOKE_CLIENT_SECRET="smoke-client-secret"
 # ZOLTAR_ALLOWED_EMAIL est ajoutée au démarrage, pour vérifier d'abord son absence.
 API_ENV=(-e ZOLTAR_ENV=local -e ZOLTAR_API_PORT=8080

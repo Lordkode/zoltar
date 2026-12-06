@@ -48,7 +48,7 @@ Le code suit un monolithe modulaire (AD-1) : `internal/platform` (technique, san
 Prérequis : Go (la version de `go.mod` est téléchargée automatiquement) et Docker.
 ```bash
 export PATH=/usr/local/go/bin:$PATH   # si `go` est introuvable (à mettre dans ~/.zshrc)
-make check                            # gofmt, vet, golangci-lint, tests, db-tests, shellcheck, smoke test
+make check                            # gofmt, vet, golangci-lint, tests, db-tests, shellcheck, smoke test, compat
 ```
 Le schéma n'est modifié que par `zoltar-api migrate` (fichiers `migrations/NNNN_nom.sql`, ADR-0006), lancée par le déploiement entre la sauvegarde et le démarrage ; `serve` ne migre jamais. `make db-tests` lance les tests d'intégration contre un `postgres:18` jetable.
 
@@ -58,10 +58,13 @@ Le schéma n'est modifié que par `zoltar-api migrate` (fichiers `migrations/NNN
 
 `make smoke` construit l'image, la lance avec un Postgres jetable, vérifie les routes, `migrate` sur base vide, l'arrêt propre et le comportement base coupée, puis supprime tout.
 
+`make compat` vérifie la compatibilité N-1 : `migrate` de l'arbre courant sur un Postgres jetable, puis l'image `tree-<hash>` de `main` (celle que la prochaine release remplace en prod) doit encore répondre sur ce schéma : `/readyz`, `/auth/login` et les routes `/api` du noyau, en lecture et en écriture. Elle télécharge l'image depuis GHCR (paquet public) : `make check` demande donc le réseau. Le déploiement lance `migrate` pendant que l'ancienne image sert, et un rollback remet l'ancienne image sur le schéma migré : une migration qui casse cette étape n'est pas « expand ».
+
 ## CI
 Jenkins (`jenkins.int.zoltar.cloud`, dans le tailnet, déployé par `zoltar-infra`) scanne le repo toutes les 2 minutes et suit le `Jenkinsfile`. Il construit `develop`, `main`, les PR du repo (jamais des forks) et les tags `v*`, et publie ses statuts sur GitHub. Chaque étape est dans `scripts/ci.sh` et se rejoue en local, par exemple :
 ```bash
 CI_CACHE=/tmp/zoltar-ci scripts/ci.sh go     # gofmt, vet, tests dans l'image golang du Dockerfile
+CI_CACHE=/tmp/zoltar-ci scripts/ci.sh compat # compatibilité N-1 avec l'image de main (sur chaque PR)
 ```
 
 ## Git flow

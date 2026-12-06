@@ -1,7 +1,7 @@
 // Pipeline de zoltar, exécuté par le Jenkins de zoltar-infra (ADR-0002 ; ADR-0007 de zoltar-infra).
 // Git flow et promotion par hash d'arbre (ADR-0004 de zoltar-infra) :
 //   - PR vers develop ou main : gofmt, vet, tests, golangci-lint, tests d'intégration
-//     contre Postgres, smoke test (aucun push)
+//     contre Postgres, smoke test, compatibilité N-1 avec l'image de main (aucun push)
 //   - PR vers main : seules develop et hotfix/* sont admises, main doit être ancêtre
 //     de la branche ; develop -> l'image doit exister, hotfix/* -> elle est construite
 //   - develop (staging) : construit et pousse ghcr.io/lordkode/zoltar:tree-<hash> si absente
@@ -46,6 +46,11 @@ pipeline {
     stage('Smoke test') {
       when { changeRequest() }
       steps { sh 'scripts/smoke.sh' }
+    }
+
+    stage('Compatibilité N-1') {
+      when { changeRequest() }
+      steps { sh 'scripts/ci.sh compat' }
     }
 
     stage('Connexion à GHCR') {

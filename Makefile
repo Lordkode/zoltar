@@ -4,9 +4,9 @@ SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 # Caches Go des conteneurs de scripts/ci.sh (surchargeable : CI_CACHE=... make check).
 CI_CACHE ?= $(HOME)/.cache/zoltar-ci
 
-.PHONY: check fmt vet lint test db-tests smoke shellcheck run
+.PHONY: check fmt vet lint test db-tests compat smoke shellcheck run
 
-check: fmt vet lint test db-tests shellcheck smoke   ## tout, avant chaque commit
+check: fmt vet lint test db-tests shellcheck smoke compat   ## tout, avant chaque commit
 
 fmt:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt -w . à lancer"; exit 1; }
@@ -23,6 +23,9 @@ test:
 
 db-tests:   ## tests d'intégration contre postgres:18 jetable (épinglé dans scripts/ci.sh)
 	CI_CACHE="$(CI_CACHE)" scripts/ci.sh db-tests
+
+compat:   ## migrate de l'arbre courant, puis l'image de main (en prod) doit encore servir
+	CI_CACHE="$(CI_CACHE)" scripts/ci.sh compat
 
 shellcheck:
 	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) scripts/*.sh
