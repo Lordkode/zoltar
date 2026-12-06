@@ -1,0 +1,24 @@
+meta {
+  name: GET api admin sources oauth start (flag désactivé)
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/admin/sources/{{sourceId}}/oauth/start
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+}
+
+assert {
+  res.status: eq 404
+  res.body.error.code: eq feature_disabled
+}
+
+docs {
+  Le flag `source_google_calendar` est désactivé sur une base neuve : 404 `feature_disabled`. L'activer par `POST /api/admin/flags/source_google_calendar/enable`.
+}

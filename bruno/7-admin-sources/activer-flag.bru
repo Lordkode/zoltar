@@ -1,0 +1,25 @@
+meta {
+  name: POST api admin flags source_google_calendar enable
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/admin/flags/source_google_calendar/enable
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.enabled: eq true
+}
+
+docs {
+  Active le flag du connecteur Google Agenda : le lancement et le retour OAuth des sources répondent alors. Désactivé de nouveau en fin de dossier.
+}

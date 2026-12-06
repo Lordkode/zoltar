@@ -1,0 +1,44 @@
+meta {
+  name: POST api admin sources
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/admin/sources
+  body: json
+  auth: none
+}
+
+headers {
+  Cookie: __Host-zoltar_session={{sessionId}}
+  X-Zoltar-Request: 1
+}
+
+body:json {
+  {
+    "client_id": "00000000-0000-7000-8000-000000000001",
+    "kind": "google_calendar",
+    "label": "  Agenda perso "
+  }
+}
+
+script:post-response {
+  // Identifiant repris par les requêtes suivantes du dossier.
+  if (res.getStatus() === 201) {
+    bru.setVar("sourceId", res.getBody().id);
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body.kind: eq google_calendar
+  res.body.label: eq Agenda perso
+  res.body.enabled: eq true
+  res.body.connected: eq false
+  res.body.connected_at: isNull
+}
+
+docs {
+  Déclare une source Google Agenda rattachée au contexte perso. L'identifiant (UUIDv7) est gardé dans la variable `sourceId`. Plusieurs sources d'une même sorte sont possibles : rejouer en crée une autre.
+}
