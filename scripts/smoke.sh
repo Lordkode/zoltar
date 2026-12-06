@@ -6,8 +6,8 @@
 #   2. migrate sans variable PG* : code 1, toutes les variables citées
 #   3. le conteneur devient "healthy" (HEALTHCHECK distroless) sur une base vide :
 #      /healthz 200, mais /readyz et /api 503 schema_incompatible
-#   3bis. serve sans ZOLTAR_ALLOWED_EMAIL : code 1, variable citée, aucun secret
-#      dans le message
+#   3bis. serve sans ZOLTAR_ALLOWED_EMAIL, puis sans ZOLTAR_TOKEN_KEY : code 1,
+#      variable citée, aucun secret dans le message
 #   4. migrate (conteneur éphémère, PG* seules) : /readyz passe à 200 sans
 #      redémarrer l'api ; /api reste fermée (GET et POST 401 unauthenticated,
 #      /api/me 401) et /webhooks répond 404 ; /auth/login redirige vers Google
@@ -20,6 +20,10 @@
 #      répond 404 feature_disabled ; activé, elle répond 200 ; cockpit éteint :
 #      /api/cockpit/... 503 module_disabled, /api/admin et /api/me 200 ;
 #      rallumé, le cockpit répond de nouveau ;
+#      sources : déclaration d'une source perso 201, lancement OAuth 404
+#      feature_disabled flag désactivé, puis 302 vers Google (calendar.readonly
+#      seul, PKCE S256, client des sources) flag activé ; retour sans
+#      transaction 400 source_oauth_state_invalid ;
 #      un second migrate ne fait rien (code 0)
 #      base plus récente (rollback) : migrate avertit, code 0
 #   5. /version expose le tree hash
@@ -52,12 +56,18 @@ headers() { docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -D - "
 # Google n'a lieu dans le smoke test. Toute nouvelle variable requise s'ajoute
 # aussi à « ci.sh compat ».
 SMOKE_CLIENT_SECRET="smoke-client-secret"
+SMOKE_SOURCE_SECRET="smoke-source-secret"
+SMOKE_TOKEN_KEY="5a6f6c746172536d6f6b65546f6b656e4b6579466163746963653030303030ff"   # factice, 32 octets
 # ZOLTAR_ALLOWED_EMAIL est ajoutée au démarrage, pour vérifier d'abord son absence.
 API_ENV=(-e ZOLTAR_ENV=local -e ZOLTAR_API_PORT=8080
   -e PGHOST="$ID-db" -e PGPORT=5432 -e PGDATABASE=zoltar -e PGUSER=zoltar -e PGPASSWORD=smoke
   -e ZOLTAR_PUBLIC_URL=https://zoltar.smoke.example
   -e ZOLTAR_LOGIN_OAUTH_CLIENT_ID=smoke-client-id
-  -e ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET="$SMOKE_CLIENT_SECRET")
+  -e ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET="$SMOKE_CLIENT_SECRET"
+  -e ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID=smoke-source-client-id
+  -e ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET="$SMOKE_SOURCE_SECRET")
+# ZOLTAR_TOKEN_KEY s'ajoute à part, pour vérifier son absence.
+KEY_ENV=(-e ZOLTAR_TOKEN_KEY="$SMOKE_TOKEN_KEY")
 
 wait_health() {
   for _ in $(seq 1 30); do
@@ -111,8 +121,22 @@ grep -q 'ZOLTAR_ALLOWED_EMAIL requis' <<<"$out" || fail "serve sans ZOLTAR_ALLOW
 grep -q "$SMOKE_CLIENT_SECRET" <<<"$out" && fail "serve : le secret du client figure dans le journal"
 echo "ok  serve sans ZOLTAR_ALLOWED_EMAIL : code 1, variable citée"
 
+code=0
+out="$(docker run --rm --network "$ID" --no-healthcheck "${API_ENV[@]}" -e ZOLTAR_ALLOWED_EMAIL=moi@smoke.example \
+  "$IMAGE" serve 2>&1)" || code=$?
+[[ "$code" == 1 ]] || fail "serve sans ZOLTAR_TOKEN_KEY : code $code, 1 attendu"
+grep -q 'ZOLTAR_TOKEN_KEY requis' <<<"$out" || fail "serve sans ZOLTAR_TOKEN_KEY : variable non citée : $out"
+grep -q "$SMOKE_SOURCE_SECRET" <<<"$out" && fail "serve : le secret du client des sources figure dans le journal"
+code=0
+out="$(docker run --rm --network "$ID" --no-healthcheck "${API_ENV[@]}" -e ZOLTAR_ALLOWED_EMAIL=moi@smoke.example \
+  -e ZOLTAR_TOKEN_KEY="${SMOKE_TOKEN_KEY:0:32}" "$IMAGE" serve 2>&1)" || code=$?
+[[ "$code" == 1 ]] || fail "serve avec une clé de 16 octets : code $code, 1 attendu"
+grep -q 'ZOLTAR_TOKEN_KEY invalide' <<<"$out" || fail "serve avec une clé de 16 octets : variable non citée : $out"
+grep -q "${SMOKE_TOKEN_KEY:0:32}" <<<"$out" && fail "serve : la clé des jetons figure dans le journal"
+echo "ok  serve sans ZOLTAR_TOKEN_KEY ou avec une clé courte : code 1, variable citée, valeur jamais"
+
 docker run -d --name "$ID-api" --network "$ID" --memory 256m \
-  "${API_ENV[@]}" -e ZOLTAR_ALLOWED_EMAIL=moi@smoke.example \
+  "${API_ENV[@]}" "${KEY_ENV[@]}" -e ZOLTAR_ALLOWED_EMAIL=moi@smoke.example \
   "$IMAGE" >/dev/null
 wait_health "$ID-api"
 echo "ok  conteneur healthy sur base vide"
@@ -198,10 +222,21 @@ out="$(api POST "/api/admin/clients/$PERSO/retire")"
 grep -q '"code":"personal_context_immutable"' <<<"$out" || fail "retrait du perso : personal_context_immutable attendu : $out"
 echo "ok  clients : 401 sans session, perso listé, client fictif déclaré (201), perso immuable (409)"
 
+# Sources (story 2.1) : une source perso, dont le lancement OAuth est la
+# route gardée par source_google_calendar.
+out="$(api POST /api/admin/sources '{"client_id":"'"$PERSO"'","kind":"google_calendar","label":" Agenda smoke "}')"
+[[ "$(tail -n1 <<<"$out")" == 201 ]] || fail "déclaration d'une source : 201 attendu : $out"
+grep -q '"label":"Agenda smoke","enabled":true,"connected":false,"connected_at":null' <<<"$out" ||
+  fail "déclaration d'une source : source active non connectée attendue : $out"
+SOURCE="$(grep -o '"id":"[0-9a-f-]*"' <<<"$out" | head -n1 | cut -d'"' -f4)"
+[[ -n "$SOURCE" ]] || fail "déclaration d'une source : id absent : $out"
+echo "ok  sources : source perso déclarée (201), active et non connectée"
+
 # Interrupteurs et flags (story 1.6). Chaque flag déclaré, avec la route
 # qu'il garde : un flag ajouté au code sans être ajouté ici fait échouer la
 # comparaison avec /api/flags.
-declare -A FLAG_ROUTES=([cockpit_preview]=/api/cockpit/preview)
+declare -A FLAG_ROUTES=([cockpit_preview]=/api/cockpit/preview
+  [source_google_calendar]="/api/admin/sources/$SOURCE/oauth/start")
 status() { tail -n1 <<<"$1"; }
 # expect OUT STATUT MOTIF QUOI : statut (dernière ligne de api) et extrait du corps.
 expect() {
@@ -230,6 +265,27 @@ out="$(api POST /api/admin/flags/cockpit_preview/disable)"
 expect "$out" 200 '"enabled":false' "désactiver cockpit_preview"
 [[ "$(status "$(api GET /api/cockpit/preview)")" == 404 ]] || fail "cockpit_preview désactivé : 404 attendu"
 echo "ok  flags : inconnu 404 flag_not_found, activé 200, désactivé 404"
+
+out="$(api POST /api/admin/flags/source_google_calendar/enable)"
+expect "$out" 200 '"enabled":true' "activer source_google_calendar"
+hdrs="$(docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -D - \
+  -H "Cookie: __Host-zoltar_session=$SESSION" "http://$ID-api:8080/api/admin/sources/$SOURCE/oauth/start" | tr -d '\r')"
+grep -q '^HTTP/[0-9.]* 302' <<<"$hdrs" || fail "lancement OAuth flag activé : 302 attendu : $hdrs"
+location="$(grep -i '^location: ' <<<"$hdrs" | cut -d' ' -f2-)"
+[[ "$location" == https://accounts.google.com/* ]] || fail "lancement OAuth : redirection vers $location"
+# Le seul droit demandé : calendar.readonly, rien d'autre dans scope.
+grep -qE '[?&]scope=https%3A%2F%2Fwww\.googleapis\.com%2Fauth%2Fcalendar\.readonly(&|$)' <<<"$location" ||
+  fail "lancement OAuth : scope autre que calendar.readonly seul : $location"
+for param in code_challenge_method=S256 code_challenge= state= access_type=offline prompt=consent \
+  client_id=smoke-source-client-id \
+  redirect_uri=https%3A%2F%2Fzoltar.smoke.example%2Fapi%2Fadmin%2Fsources%2Foauth%2Fcallback; do
+  grep -q "$param" <<<"$location" || fail "lancement OAuth : $param absent de $location"
+done
+out="$(api GET '/api/admin/sources/oauth/callback?state=x&code=y')"
+expect "$out" 400 '"code":"source_oauth_state_invalid"' "retour OAuth sans transaction"
+out="$(api POST /api/admin/flags/source_google_calendar/disable)"
+expect "$out" 200 '"enabled":false' "désactiver source_google_calendar"
+echo "ok  sources : flag activé, 302 vers Google (calendar.readonly seul, PKCE S256) ; retour sans transaction 400"
 
 # Sans l'en-tête anti-CSRF, l'interrupteur ne bascule pas.
 code="$(docker run --rm --network "$ID" "$CURL_IMAGE" -s -o /dev/null -w '%{http_code}' -X POST \

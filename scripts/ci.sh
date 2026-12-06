@@ -131,6 +131,9 @@ cmd_compat() {
     -e ZOLTAR_ENV=local -e ZOLTAR_API_PORT=8080 \
     -e ZOLTAR_PUBLIC_URL=https://zoltar.compat.example -e ZOLTAR_ALLOWED_EMAIL=moi@compat.example \
     -e ZOLTAR_LOGIN_OAUTH_CLIENT_ID=compat-client-id -e ZOLTAR_LOGIN_OAUTH_CLIENT_SECRET=compat-client-secret \
+    -e ZOLTAR_TOKEN_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+    -e ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_ID=compat-source-client-id \
+    -e ZOLTAR_GOOGLE_SOURCE_OAUTH_CLIENT_SECRET=compat-source-client-secret \
     "$prev" serve >/dev/null
   local health=""
   for _ in $(seq 1 60); do

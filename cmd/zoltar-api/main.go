@@ -39,6 +39,7 @@ import (
 	"github.com/Lordkode/zoltar/internal/config"
 	"github.com/Lordkode/zoltar/internal/httpapi"
 	"github.com/Lordkode/zoltar/internal/noyau"
+	"github.com/Lordkode/zoltar/internal/platform/crypto"
 	"github.com/Lordkode/zoltar/migrations"
 )
 
@@ -173,10 +174,25 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("registre des briques et des flags : %w", err)
 	}
 
+	// Sources et leur connexion OAuth (story 2.1) : client OAuth des sources,
+	// jetons chiffrés par ZOLTAR_TOKEN_KEY, qui ne sert qu'à eux. Aucun appel
+	// réseau ici.
+	cipher, err := crypto.NewTokenCipher(cfg.TokenKey)
+	if err != nil {
+		return fmt.Errorf("chiffreur des jetons : %w", err)
+	}
+	sources := noyau.NewSources(pool, switches.Flags(), cipher, noyau.SourcesConfig{
+		PublicURL:    cfg.PublicURL,
+		ClientID:     cfg.GoogleSourceClientID,
+		ClientSecret: cfg.GoogleSourceClientSecret,
+		AuthURL:      googleProvider.AuthURL,
+		TokenURL:     googleProvider.TokenURL,
+	}, time.Now, uuid.NewV7, log)
+
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.Port)),
 		Handler: httpapi.NewHandler(cfg.Env, pool, schemaReader{pool}, migrations.MinSchemaVersion, access,
-			noyau.NewAdmin(clients, switches), switches.Modules(), mountedBricks(switches.Flags(), log), log),
+			noyau.NewAdmin(clients, switches, sources), switches.Modules(), mountedBricks(switches.Flags(), log), log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      writeTimeout,
@@ -216,9 +232,9 @@ func declaredBricks() []noyau.Brick {
 	return []noyau.Brick{{Name: cockpit.Name, Flags: cockpit.Flags()}}
 }
 
-// coreFlags renvoie les flags du noyau (flags de source, epic 2) : aucun pour
-// l'instant.
-func coreFlags() []noyau.Flag { return nil }
+// coreFlags renvoie les flags du noyau : un par sorte de source (epic 2). Un
+// flag ajouté ici a sa ligne, désactivée, dans noyau.flags (migration).
+func coreFlags() []noyau.Flag { return []noyau.Flag{noyau.SourceGoogleCalendar} }
 
 // mountedBricks renvoie les routes de chaque brique, que httpapi monte sous
 // /api/<nom>/ derrière son interrupteur.

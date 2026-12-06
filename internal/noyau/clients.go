@@ -55,7 +55,7 @@ type Clients interface {
 
 // Admin est ce que httpapi monte de l'administration du noyau, derrière la
 // chaîne /api (schéma → session → anti-CSRF) : clients (story 1.5), briques
-// et flags (story 1.6). Toujours servie, brique éteinte ou non : l'écran qui
+// et flags (story 1.6), sources (story 2.1). Toujours servie, brique éteinte ou non : l'écran qui
 // rallume ne doit jamais être verrouillé.
 type Admin interface {
 	// ListClients : GET /api/admin/clients.
@@ -81,20 +81,36 @@ type Admin interface {
 	// FrontFlags : GET /api/flags, l'état des flags pour la navigation du
 	// front (hors /api/admin, mais servi au même titre).
 	FrontFlags(w http.ResponseWriter, r *http.Request)
+	// ListSources : GET /api/admin/sources.
+	ListSources(w http.ResponseWriter, r *http.Request)
+	// DeclareSource : POST /api/admin/sources.
+	DeclareSource(w http.ResponseWriter, r *http.Request)
+	// EnableSource : POST /api/admin/sources/{id}/enable.
+	EnableSource(w http.ResponseWriter, r *http.Request)
+	// DisableSource : POST /api/admin/sources/{id}/disable.
+	DisableSource(w http.ResponseWriter, r *http.Request)
+	// StartSourceOAuth : GET /api/admin/sources/{id}/oauth/start, derrière
+	// le flag SourceGoogleCalendar.
+	StartSourceOAuth(w http.ResponseWriter, r *http.Request)
+	// SourceOAuthCallback : GET /api/admin/sources/oauth/callback, retour du
+	// fournisseur, derrière le flag SourceGoogleCalendar.
+	SourceOAuthCallback(w http.ResponseWriter, r *http.Request)
 }
 
-// AdminService implémente Admin en réunissant les clients et les
-// interrupteurs.
+// AdminService implémente Admin en réunissant les clients, les
+// interrupteurs et les sources.
 type AdminService struct {
 	*ClientsService
 	*SwitchesService
+	*SourcesService
 }
 
 var _ Admin = AdminService{}
 
-// NewAdmin réunit l'administration des clients et celle des interrupteurs.
-func NewAdmin(c *ClientsService, s *SwitchesService) AdminService {
-	return AdminService{ClientsService: c, SwitchesService: s}
+// NewAdmin réunit l'administration des clients, des interrupteurs et des
+// sources.
+func NewAdmin(c *ClientsService, s *SwitchesService, src *SourcesService) AdminService {
+	return AdminService{ClientsService: c, SwitchesService: s, SourcesService: src}
 }
 
 // ClientsDB est l'accès à la base des clients : *pgxpool.Pool convient.
