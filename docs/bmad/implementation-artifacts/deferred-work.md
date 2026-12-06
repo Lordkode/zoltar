@@ -57,3 +57,12 @@
 - source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-catalogue-erreurs.md`
   summary: Décrire dans `CLAUDE.md` (entrée `internal/platform/`) le catalogue de `httpx` (`ErrDatabaseUnavailable`, `ErrNotFound`, `ErrUnauthenticated`, `DBTimeout`) et la règle « tout code d'erreur figure dans le README » tenue par `TestCodesDocumentedInREADME`.
   evidence: `CLAUDE.md` décrit `httpx` comme seul traducteur ; modification réservée à l'humain.
+- source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-compat-n-1.md`
+  summary: Dans `ci.sh compat`, faire relire par l'image de `main` des lignes écrites dans la forme de l'arbre courant (nouvelles valeurs, colonnes renseignées), et pas seulement celles semées par les migrations.
+  evidence: Un rollback relit les données écrites par la nouvelle version ; l'étape actuelle ne relit que ses propres écritures et les lignes des migrations.
+- source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-compat-n-1.md`
+  summary: Vérifier aussi la compatibilité N-1 contre l'image de `develop` (N-1 du staging), par exemple selon `CHANGE_TARGET`.
+  evidence: Deux migrations successives mergées dans `develop` peuvent casser le staging tout en restant compatibles avec `main`.
+- source_spec: `docs/bmad/implementation-artifacts/spec-retro-1-compat-n-1.md`
+  summary: Source unique pour les variables requises par `serve` (fichier partagé par `smoke.sh` et `ci.sh compat`, ou test qui les compare à `internal/config`).
+  evidence: Trois listes synchronisées par commentaire ; un oubli échoue bruyamment, mais seulement une fois l'image de `main` concernée.
